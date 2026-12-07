@@ -272,7 +272,7 @@ Design operations: themes, colors, fonts, and design knowledge catalog. THEME OP
 
 Document property management: read and write presentation metadata like title, author, subject, keywords.
 
-**Actions:** `get`, `set`, `get-custom`, `set-custom`
+**Actions:** `get`, `set`, `get-custom`, `set-custom`, `get-final`, `set-final`, `set-password`
 
 | Parameter | Description |
 |-----------|-------------|
@@ -285,6 +285,9 @@ Document property management: read and write presentation metadata like title, a
 | `--category` | Category (required for: set) |
 | `--property-name` | Custom property name (required for: get-custom, set-custom) |
 | `--property-value` | Property value (string) (required for: set-custom) |
+| `--is-final` | True to mark as final, false to clear (required for: set-final) |
+| `--open-password` | Password required to open (empty string clears; null leaves unchanged) |
+| `--write-password` | Password required to modify (empty string clears; null leaves unchanged) |
 
 
 
@@ -605,13 +608,13 @@ Slide lifecycle commands: list, read, create, duplicate, move, delete.
 
 Import slides from another presentation file.
 
-**Actions:** `import`
+**Actions:** `import`, `merge`
 
 | Parameter | Description |
 |-----------|-------------|
 | `--source-file-path` | Path to the source .pptx file (required) |
-| `--slide-indices` | Comma-separated 1-based slide indices to import (empty = all) (required) |
-| `--insert-at` | Position to insert (0 = at end) (required) |
+| `--slide-indices` | Comma-separated 1-based slide indices to import (empty = all) (required for: import) |
+| `--insert-at` | Position to insert (0 = at end) (required for: import) |
 
 
 

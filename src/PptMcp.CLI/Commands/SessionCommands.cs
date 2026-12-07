@@ -98,23 +98,29 @@ internal sealed class SessionCloseCommand : AsyncCommand<SessionCloseCommand.Set
 {
     public override async Task<int> ExecuteAsync(CommandContext context, Settings settings, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(settings.SessionId))
+        var sessionId = !string.IsNullOrWhiteSpace(settings.SessionId)
+            ? settings.SessionId
+            : settings.PositionalSessionId;
+
+        if (string.IsNullOrWhiteSpace(sessionId))
         {
             AnsiConsole.MarkupLine("[red]Session ID is required.[/]");
             return 1;
         }
 
+        var save = settings.Save.GetValueOrDefault();
+
         using var client = await DaemonAutoStart.EnsureAndConnectAsync(cancellationToken);
         var response = await client.SendAsync(new ServiceRequest
         {
             Command = "session.close",
-            SessionId = settings.SessionId,
-            Args = JsonSerializer.Serialize(new { save = settings.Save }, ServiceProtocol.JsonOptions)
+            SessionId = sessionId,
+            Args = JsonSerializer.Serialize(new { save }, ServiceProtocol.JsonOptions)
         }, cancellationToken);
 
         if (response.Success)
         {
-            Console.WriteLine(JsonSerializer.Serialize(new { success = true, message = settings.Save ? "Session closed and saved." : "Session closed." }, ServiceProtocol.JsonOptions));
+            Console.WriteLine(JsonSerializer.Serialize(new { success = true, message = save ? "Session closed and saved." : "Session closed." }, ServiceProtocol.JsonOptions));
             return 0;
         }
         else
@@ -126,13 +132,46 @@ internal sealed class SessionCloseCommand : AsyncCommand<SessionCloseCommand.Set
 
     internal sealed class Settings : CommandSettings
     {
+        [CommandArgument(0, "[SESSION]")]
+        [Description("Session ID to close (positional or via --session)")]
+        public string? PositionalSessionId { get; init; }
+
         [CommandOption("-s|--session <SESSION>")]
         [Description("Session ID to close")]
         public string SessionId { get; init; } = string.Empty;
 
-        [CommandOption("--save")]
-        [Description("Save changes before closing")]
-        public bool Save { get; init; }
+        [CommandOption("--save [SAVE]")]
+        [Description("Save changes before closing. Supports --save, --save true, or --save false")]
+        public OptionalBoolFlagValue Save { get; init; } = new();
+    }
+}
+
+internal sealed class OptionalBoolFlagValue : IFlagValue
+{
+    public bool IsSet { get; set; }
+
+    public Type Type => typeof(bool);
+
+    public object? Value { get; set; }
+
+    public bool GetValueOrDefault(bool defaultValue = false)
+    {
+        if (!IsSet)
+        {
+            return defaultValue;
+        }
+
+        if (Value is null)
+        {
+            return true;
+        }
+
+        return Value switch
+        {
+            bool flag => flag,
+            string text when bool.TryParse(text, out var parsed) => parsed,
+            _ => true
+        };
     }
 }
 
@@ -141,6 +180,12 @@ internal sealed class SessionListCommand : AsyncCommand
     public override async Task<int> ExecuteAsync(CommandContext context, CancellationToken cancellationToken)
     {
         var pipeName = DaemonAutoStart.GetPipeName();
+        if (!DaemonAutoStart.PipeExists(pipeName))
+        {
+            Console.WriteLine(JsonSerializer.Serialize(new { sessions = Array.Empty<object>() }, ServiceProtocol.JsonOptions));
+            return 0;
+        }
+
         using var client = new ServiceClient(pipeName, connectTimeout: TimeSpan.FromSeconds(2));
 
         try
@@ -170,7 +215,11 @@ internal sealed class SessionSaveCommand : AsyncCommand<SessionSaveCommand.Setti
 {
     public override async Task<int> ExecuteAsync(CommandContext context, Settings settings, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(settings.SessionId))
+        var sessionId = !string.IsNullOrWhiteSpace(settings.SessionId)
+            ? settings.SessionId
+            : settings.PositionalSessionId;
+
+        if (string.IsNullOrWhiteSpace(sessionId))
         {
             AnsiConsole.MarkupLine("[red]Session ID is required.[/]");
             return 1;
@@ -180,7 +229,7 @@ internal sealed class SessionSaveCommand : AsyncCommand<SessionSaveCommand.Setti
         var response = await client.SendAsync(new ServiceRequest
         {
             Command = "session.save",
-            SessionId = settings.SessionId
+            SessionId = sessionId
         }, cancellationToken);
 
         if (response.Success)
@@ -197,6 +246,10 @@ internal sealed class SessionSaveCommand : AsyncCommand<SessionSaveCommand.Setti
 
     internal sealed class Settings : CommandSettings
     {
+        [CommandArgument(0, "[SESSION]")]
+        [Description("Session ID to save (positional or via --session)")]
+        public string? PositionalSessionId { get; init; }
+
         [CommandOption("-s|--session <SESSION>")]
         [Description("Session ID to save")]
         public string SessionId { get; init; } = string.Empty;

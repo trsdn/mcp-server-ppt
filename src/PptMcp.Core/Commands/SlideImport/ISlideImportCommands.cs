@@ -23,4 +23,12 @@ public interface ISlideImportCommands
     /// <param name="insertAt">Position to insert (0 = at end)</param>
     [ServiceAction("import")]
     OperationResult ImportSlides(IPptBatch batch, string sourceFilePath, string slideIndices, int insertAt);
+
+    /// <summary>
+    /// Merge changes and comments from another presentation into the open presentation.
+    /// </summary>
+    /// <param name="batch">Batch context</param>
+    /// <param name="sourceFilePath">Path to the revised .pptx/.pptm file to merge</param>
+    [ServiceAction("merge")]
+    OperationResult MergePresentation(IPptBatch batch, string sourceFilePath);
 }

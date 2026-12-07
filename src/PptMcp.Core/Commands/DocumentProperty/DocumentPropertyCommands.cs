@@ -192,4 +192,66 @@ public class DocumentPropertyCommands : IDocumentPropertyCommands
             }
         });
     }
+
+    public OperationResult GetFinal(IPptBatch batch)
+    {
+        return batch.Execute((ctx, ct) =>
+        {
+            dynamic pres = ctx.Presentation;
+            bool isFinal = (bool)pres.Final;
+            return new OperationResult
+            {
+                Success = true,
+                Action = "get-final",
+                Message = isFinal ? "true" : "false",
+                FilePath = ctx.PresentationPath
+            };
+        });
+    }
+
+    public OperationResult SetFinal(IPptBatch batch, bool isFinal)
+    {
+        return batch.Execute((ctx, ct) =>
+        {
+            dynamic pres = ctx.Presentation;
+            pres.Final = isFinal;
+            return new OperationResult
+            {
+                Success = true,
+                Action = "set-final",
+                Message = isFinal ? "Marked presentation as final." : "Cleared final flag.",
+                FilePath = ctx.PresentationPath
+            };
+        });
+    }
+
+    public OperationResult SetPassword(IPptBatch batch, string? openPassword = null, string? writePassword = null)
+    {
+        if (openPassword is null && writePassword is null)
+        {
+            throw new ArgumentException("Specify openPassword or writePassword (empty string clears).", nameof(openPassword));
+        }
+
+        return batch.Execute((ctx, ct) =>
+        {
+            dynamic pres = ctx.Presentation;
+            if (openPassword is not null)
+            {
+                pres.Password = openPassword;
+            }
+
+            if (writePassword is not null)
+            {
+                pres.WritePassword = writePassword;
+            }
+
+            return new OperationResult
+            {
+                Success = true,
+                Action = "set-password",
+                Message = "Updated presentation password settings.",
+                FilePath = ctx.PresentationPath
+            };
+        });
+    }
 }

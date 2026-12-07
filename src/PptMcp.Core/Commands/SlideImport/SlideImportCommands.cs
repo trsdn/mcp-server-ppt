@@ -62,4 +62,27 @@ public class SlideImportCommands : ISlideImportCommands
             }
         });
     }
+
+    public OperationResult MergePresentation(IPptBatch batch, string sourceFilePath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sourceFilePath);
+
+        return batch.Execute((ctx, ct) =>
+        {
+            string fullPath = Path.GetFullPath(sourceFilePath);
+            if (!System.IO.File.Exists(fullPath))
+                throw new FileNotFoundException($"Source file not found: '{fullPath}'");
+
+            dynamic pres = ctx.Presentation;
+            pres.Merge(fullPath);
+
+            return new OperationResult
+            {
+                Success = true,
+                Action = "merge",
+                Message = $"Merged presentation '{Path.GetFileName(fullPath)}' into active deck.",
+                FilePath = ctx.PresentationPath
+            };
+        });
+    }
 }

@@ -50,4 +50,27 @@ public interface IDocumentPropertyCommands
     /// <param name="propertyValue">Property value (string)</param>
     [ServiceAction("set-custom")]
     OperationResult SetCustom(IPptBatch batch, string propertyName, string propertyValue);
+
+    /// <summary>
+    /// Read whether the presentation is marked as final (advisory read-only flag).
+    /// </summary>
+    [ServiceAction("get-final")]
+    OperationResult GetFinal(IPptBatch batch);
+
+    /// <summary>
+    /// Set or clear the advisory Mark as Final flag on the presentation.
+    /// </summary>
+    /// <param name="batch">Batch context</param>
+    /// <param name="isFinal">True to mark as final, false to clear</param>
+    [ServiceAction("set-final")]
+    OperationResult SetFinal(IPptBatch batch, bool isFinal);
+
+    /// <summary>
+    /// Set or clear the open password and/or write-reservation password on the presentation.
+    /// </summary>
+    /// <param name="batch">Batch context</param>
+    /// <param name="openPassword">Password required to open (empty string clears; null leaves unchanged)</param>
+    /// <param name="writePassword">Password required to modify (empty string clears; null leaves unchanged)</param>
+    [ServiceAction("set-password")]
+    OperationResult SetPassword(IPptBatch batch, string? openPassword = null, string? writePassword = null);
 }

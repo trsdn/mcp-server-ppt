@@ -40,6 +40,12 @@ internal sealed class ServiceStopCommand : AsyncCommand
     public override async Task<int> ExecuteAsync(CommandContext context, CancellationToken cancellationToken)
     {
         var pipeName = DaemonAutoStart.GetPipeName();
+        if (!DaemonAutoStart.PipeExists(pipeName))
+        {
+            Console.WriteLine(JsonSerializer.Serialize(new { success = true, message = "Service not running." }, ServiceProtocol.JsonOptions));
+            return 0;
+        }
+
         try
         {
             using var client = new ServiceClient(pipeName, connectTimeout: TimeSpan.FromSeconds(2));
@@ -73,6 +79,18 @@ internal sealed class ServiceStatusCommand : AsyncCommand
     public override async Task<int> ExecuteAsync(CommandContext context, CancellationToken cancellationToken)
     {
         var pipeName = DaemonAutoStart.GetPipeName();
+        if (!DaemonAutoStart.PipeExists(pipeName) && !DaemonAutoStart.IsDaemonMutexHeld(pipeName))
+        {
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                success = true,
+                state = "stopped",
+                running = false,
+                responsive = false
+            }, ServiceProtocol.JsonOptions));
+            return 0;
+        }
+
         try
         {
             using var client = new ServiceClient(pipeName, connectTimeout: TimeSpan.FromSeconds(2));
