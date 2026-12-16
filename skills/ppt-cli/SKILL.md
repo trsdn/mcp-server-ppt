@@ -15,6 +15,33 @@ description: >
 - Uses COM interop — does NOT work on macOS or Linux
 - Install: `dotnet tool install --global PptMcp.CLI`
 
+## Choosing a slide
+
+Use a known slide directly. For a semantic request, prefer one
+`pptcli -q slide choose -s <id> --goal "Duplicate the life expectancy slide"`
+over reading each slide or using UIA. Enable the persistent switch once with
+`pptcli -q decision enable`; this replaces setting `PPTMCP_DECISIONS=on` before
+each session. Configure it with `pptcli -q decision set --endpoint <URL>
+--format <systemone|decisions> --model <MODEL> --auth <gh|none|env:VARIABLE>
+--escalate <auto|none|MODEL>`. `decision status` shows effective settings and
+`decision reset` removes the saved configuration. Environment variables still
+override persisted values. For approved goals and slide headings, add `--allow-cloud true`
+without asking again in that scope. Loopback needs no cloud flag. Require
+`decision.outcome=selected`, match `slideId` at `slideIndex`, execute only the
+requested action once and verify the deck. For abstention, disabled decisions
+or more than 50 slides, narrow locally. A proposal is not an edit.
+
+For several slide edits, plan them yourself and resolve all at once:
+`pptcli -q slide choose -s <id> --goal "Clean up" --steps '[{"text":"Remove obsolete slide"},{"text":"Rename the notes slide","args":{"name":"Key Notes"}}]' --execute true`.
+Step objects use the chosen action's real parameter names (`name` for `set-name`,
+`newPosition` for `move`). Only `text` is sent to the model. The response includes
+`plan.steps[]` with `outcome`, `model`, current `slideId`/`slideIndex`, and, when
+executed, `executed`, `result`, and `error`. Selected steps run in order in the same
+session; indexes are resolved again from each `slideId` before execution. Abstained
+steps are skipped and the first execution failure stops the plan. Plan-level
+`escalations`, `inputTokens` and `outputTokens`, and single-decision
+`decision.escalated` and token counts report model usage.
+
 ## Workflow Checklist
 
 | Step | Command | When |
@@ -587,10 +614,15 @@ Shape alignment and distribution operations.
 
 Slide lifecycle commands: list, read, create, duplicate, move, delete.
 
-**Actions:** `list`, `read`, `create`, `duplicate`, `move`, `delete`, `apply-layout`, `set-name`, `clone-with-replace`, `hide`, `unhide`, `get-thumbnail`, `summary`, `set-display-master`, `copy`
+**Actions:** `list`, `choose`, `read`, `create`, `duplicate`, `move`, `delete`, `apply-layout`, `set-name`, `clone-with-replace`, `hide`, `unhide`, `get-thumbnail`, `summary`, `set-display-master`, `copy`
 
 | Parameter | Description |
 |-----------|-------------|
+| `--goal` | Describe the target slide and intended operation. (required for: choose) |
+| `--allow-cloud` | Permit sending the goal, plan steps and short slide headings to a non-local endpoint. |
+| `--threshold` | Minimum probability for both selections, from 0.5 to 1. |
+| `--steps` | Optional JSON array of 1-10 strings or objects with text and action args. Step text alone is sent to the model. Execute only selected steps and address slides by slideId because indexes shift. |
+| `--execute` | Execute the plan in order in this session. Requires plan mode; runs only when every step is selected and its args validate, and stops at the first failed step. |
 | `--slide-index` | 1-based slide index (required for: read, duplicate, move, delete, apply-layout, set-name, clone-with-replace, hide, unhide, get-thumbnail, set-display-master, copy) |
 | `--position` | 1-based insert position (0 = at end) (required for: create) |
 | `--layout-name` | Layout name from the slide master (e.g. "Title Slide", "Blank") (required for: create, apply-layout) |

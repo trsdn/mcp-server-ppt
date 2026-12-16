@@ -19,7 +19,9 @@
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="9.0.4" />
     <PackageVersion Include="Microsoft.Extensions.ObjectPool" Version="9.0.4" />
     <PackageVersion Include="StreamJsonRpc" Version="2.25.29" />
-    <PackageVersion Include="System.Text.Json" Version="10.0.3" />
+    <PackageVersion Include="System.Text.Json" Version="10.0.16" />
+    <!-- Transitive pin (StreamJsonRpc): < 2.5.303 has GHSA-qhrr-8q5h-9q3h -->
+    <PackageVersion Include="MessagePack" Version="2.5.307" />
     <!-- MCP SDK - Latest stable preview -->
     <PackageVersion Include="ModelContextProtocol" Version="0.9.0-preview.2" />
     <!-- Testing Framework -->
@@ -37,7 +39,7 @@
     <!-- Template Engine for Skill Generation -->
     <PackageVersion Include="Scriban" Version="7.2.6" />
     <!-- MSBuild Task Development -->
-    <PackageVersion Include="Microsoft.Build.Framework" Version="17.14.8" />
-    <PackageVersion Include="Microsoft.Build.Utilities.Core" Version="17.14.8" />
+    <PackageVersion Include="Microsoft.Build.Framework" Version="17.14.28" />
+    <PackageVersion Include="Microsoft.Build.Utilities.Core" Version="17.14.28" />
   </ItemGroup>
 </Project>

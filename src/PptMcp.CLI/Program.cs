@@ -86,6 +86,10 @@ internal sealed class Program
                     .WithDescription("Show service status (running, PID, sessions, uptime).");
             });
 
+            // Decision settings are persisted by the CLI and do not require a daemon or a session.
+            config.AddCommand<DecisionCommand>("decision")
+                .WithDescription("Inspect and configure the local decision feature switch and endpoint.");
+
             // Batch command — execute multiple commands in a single process launch
             config.AddCommand<BatchCommand>("batch")
                 .WithDescription("Execute multiple commands from a JSON file or stdin. Outputs NDJSON (one result per line).");

@@ -74,8 +74,15 @@ internal abstract class ServiceCommandBase<TSettings> : AsyncCommand<TSettings>
         try
         {
             (command, args) = Route(settings, action);
+            if (command == PptMcp.Generated.ServiceRegistry.Slide.ChooseCommand)
+            {
+                // The caller can opt out even when a previously enabled service is still running.
+                var parameters = JsonSerializer.SerializeToElement(args, ServiceProtocol.JsonOptions);
+                LocalDecisions.LocalDecision.EnsureEnabled(
+                    parameters.TryGetProperty("allowCloud", out var flag) && flag.ValueKind == JsonValueKind.True);
+            }
         }
-        catch (ArgumentException ex)
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
         {
             // Parameter validation failed (e.g., required param missing)
             // Return clean JSON error with exit code 1 instead of unhandled crash

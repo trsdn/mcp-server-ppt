@@ -15,7 +15,17 @@ mcp-name: io.github.trsdn/mcp-server-ppt
 
 Unlike third-party libraries that manipulate `.pptx` files (risking corruption), PptMcp uses **PowerPoint's official COM automation API**. This guarantees zero risk of file corruption while you work interactively with live PowerPoint files - see your changes happen in real-time.
 
-**🔗 Unified Service Architecture** - The MCP Server forwards all requests to the shared PptMcp Service, enabling CLI and MCP to share sessions transparently.
+**Slide decisions:** Enable the shared persistent switch once with
+`pptcli -q decision enable` instead of setting `PPTMCP_DECISIONS=on` before
+each session. Use the `status`, `set`, `disable`, and `reset` CLI actions to
+inspect or manage it; environment variables still override saved values.
+Use `slide(action:"choose", session_id:..., goal:"Duplicate the budget slide", allow_cloud:true)`
+only with permission to send the goal and slide headings. The server reads the
+PowerPoint session directly and returns a proposal by default. In plan mode,
+`execute:true` optionally executes selected steps using their `slideId`, skips
+abstentions, and stops on the first failure. Results include per-step model and
+execution details, plan escalation/token counts, and single-decision escalation
+and token counts. See [endpoint settings](../PptMcp.CLI/README.md#choose-a-slide-and-action).
 
 **CLI also available:** The MCP Server tool (`mcp-ppt`) and CLI tool (`pptcli`) are published as separate .NET tools. Install `PptMcp.McpServer` for MCP clients, and optionally install `PptMcp.CLI` for scripting/RPA workflows.
 
@@ -55,7 +65,7 @@ dotnet tool install --global PptMcp.CLI
 
 ## 🛠️ What You Can Do
 
-**33 specialized tools with 224 operations:**
+**33 specialized tools with 229 operations:**
 
 - 📁 **Files** (1 tool, 6 ops) - Session management, open/create/save/close presentations
 - 📄 **Slides** (1 tool, 15 ops) - Lifecycle, layouts, hide/unhide, thumbnails, clone-with-replace
@@ -91,7 +101,7 @@ dotnet tool install --global PptMcp.CLI
 - ⚙️ **VBA** (1 tool, 5 ops) - Modules, import, execution
 - 🪟 **Window Management** (1 tool, 7 ops) - Show/arrange PowerPoint, zoom, view mode
 
-📚 **[Complete Feature Reference →](../../FEATURES.md)** - Detailed documentation of all 224 operations
+📚 **[Complete Feature Reference →](../../FEATURES.md)** - Detailed documentation of all 229 operations
 
 **AI-Powered Workflows:**
 - 💬 Natural language PowerPoint commands through GitHub Copilot, Claude, or ChatGPT

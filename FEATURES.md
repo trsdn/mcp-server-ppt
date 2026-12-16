@@ -1,6 +1,6 @@
 # PptMcp - Complete Feature Reference
 
-**33 specialized tools with 224 operations for comprehensive PowerPoint automation**
+**33 specialized tools with 229 operations for comprehensive PowerPoint automation**
 
 > Generated from the source of truth: the action enums emitted by the source generators
 > (`ServiceRegistry.*.g.cs`) plus the hand-written `file` tool. Do not edit counts by hand.
@@ -35,11 +35,12 @@ MCP tool / CLI command: `file`
 
 ---
 
-## 📄 Slide Operations (15 operations)
+## 📄 Slide Operations (16 operations)
 
 MCP tool / CLI command: `slide`
 
 - `list`
+- `choose`
 - `read`
 - `create`
 - `duplicate`
@@ -341,11 +342,12 @@ MCP tool / CLI command: `section`
 
 ---
 
-## 📥 Slide Import Operations (1 operation)
+## 📥 Slide Import Operations (2 operations)
 
 MCP tool / CLI command: `slideimport`
 
 - `import`
+- `merge`
 
 ---
 
@@ -394,7 +396,7 @@ MCP tool / CLI command: `tag`
 
 ---
 
-## 🗂️ Document Property Operations (4 operations)
+## 🗂️ Document Property Operations (7 operations)
 
 MCP tool / CLI command: `docproperty`
 
@@ -402,6 +404,9 @@ MCP tool / CLI command: `docproperty`
 - `set`
 - `get-custom`
 - `set-custom`
+- `get-final`
+- `set-final`
+- `set-password`
 
 ---
 
@@ -482,7 +487,7 @@ MCP tool / CLI command: `window`
 | Tool | Operations |
 |------|-----------|
 | `file` | 6 |
-| `slide` | 15 |
+| `slide` | 16 |
 | `shape` | 35 |
 | `text` | 18 |
 | `slidetable` | 13 |
@@ -502,19 +507,19 @@ MCP tool / CLI command: `window`
 | `slideshow` | 5 |
 | `customshow` | 3 |
 | `section` | 4 |
-| `slideimport` | 1 |
+| `slideimport` | 2 |
 | `notes` | 5 |
 | `comment` | 4 |
 | `hyperlink` | 5 |
 | `tag` | 3 |
-| `docproperty` | 4 |
+| `docproperty` | 7 |
 | `accessibility` | 3 |
 | `proofing` | 3 |
 | `export` | 9 |
 | `printoptions` | 2 |
 | `vba` | 6 |
 | `window` | 7 |
-| **Total (33 tools)** | **224** |
+| **Total (33 tools)** | **229** |
 
 ---
 
