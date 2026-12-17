@@ -8,7 +8,7 @@
 
 > **Published as its own .NET tool** - Install `PptMcp.CLI` to get the `pptcli` command. Install `PptMcp.McpServer` separately when you also need the MCP server (`mcp-ppt`).
 
-The CLI provides 33 command categories with 229 operations matching the MCP Server. Uses **64% fewer tokens** than MCP Server because it wraps all operations in a single tool with skill-based guidance instead of loading 33 tool schemas into context.
+The CLI provides 33 command categories with 231 operations matching the MCP Server. Uses **64% fewer tokens** than MCP Server because it wraps all operations in a single tool with skill-based guidance instead of loading 33 tool schemas into context.
 
 | Interface | Best For | Why |
 |-----------|----------|-----|
@@ -90,23 +90,30 @@ Banner auto-suppresses when stdout is piped or redirected.
 Enable the persistent switch once with `pptcli -q decision enable` instead of
 setting `$env:PPTMCP_DECISIONS = 'on'` before each session. Use
 `pptcli -q decision status` to inspect the effective settings,
-`pptcli -q decision set --endpoint <URL> --format <systemone|decisions> --model <MODEL> --auth <gh|none|env:VARIABLE> --escalate <auto|none|MODEL>` to configure them,
+`pptcli -q decision set --preset <ms11|luna>` or
+`pptcli -q decision set --endpoint <URL> --format <systemone|decisions> --model <MODEL> --auth <gh|none|env:VARIABLE> --account <GH_LOGIN> --escalate <auto|luna|ms11|none|MODEL>` to configure them
+(`decision set` without options prints usage and saves nothing),
 and `pptcli -q decision disable` or `pptcli -q decision reset` to turn the feature
 off or remove saved settings. The default file is
 `%APPDATA%\\pptmcp\\decision.json`; environment variables still override it.
+`--model` (a model ID or `ms11`/`luna`), `--account` and `--escalate` on `choose`, `run`
+and `verify` override the settings for that call only.
 
 For approved content only:
 
 ```powershell
-pptcli -q slide choose --session <id> --goal "Duplicate the life expectancy slide" --allow-cloud true
+pptcli -q choose --session <id> --goal "Duplicate the life expectancy slide" --allow-cloud
 ```
 
+`pptcli choose`, `pptcli run` and `pptcli verify` send the same requests as
+`pptcli slide choose|run|verify` (where flags take a value, e.g. `--allow-cloud true`).
 The current deck is read through PowerPoint, not UI Automation. One request
 selects both an action and a slide. It sends the goal, short title or first visible
 text (up to 180 characters per slide, falling back to the slide name) and supported
 action names. Decks over 50 slides are rejected. The returned `decision` is
 advisory; on `abstained`, do not act. Recheck `slideId` at `slideIndex` before editing.
-`--threshold` defaults to 0.75. `searchMs` and `decision.decisionMs` separate timings.
+`--threshold` defaults to 0.75. `timingsMs` reports `collect`, `decide`, `execute`
+(when executing) and `total`; `searchMs` and `decision.decisionMs` remain.
 
 For several edits, add `--steps '[{"text":"Remove the obsolete slide"},{"text":"Rename the notes slide","args":{"name":"Key Notes"}}]'`
 (1-10 strings or objects). Only each step's `text` is sent to the model. `args`
@@ -119,6 +126,27 @@ first failure stops execution. Steps that need missing arguments return a step
 error rather than guessing. The plan includes `escalations`, `inputTokens` and
 `outputTokens`; each step includes the model that produced its decision. Single
 decisions include `decision.escalated` and their token counts.
+
+When later steps depend on earlier changes, `run` executes up to 20 steps one at a
+time: before each step it re-reads the slide headings, resolves the step against the
+current deck and executes it with the step's `args` (validated like `--steps`):
+
+```powershell
+pptcli -q run --session <id> --goal "Clean up" --step "Remove the obsolete slide" --step "Hide the backup slide"
+pptcli -q run --session <id> --goal "Clean up" --steps-json steps.json --step "Hide the backup slide"
+Get-Content steps.json | pptcli -q run --session <id> --goal "Clean up" --steps-json -
+```
+
+`--steps-json` takes a file, `-` for stdin, or an inline JSON array; `--step` entries
+are appended. `outcome` is `completed`, `abstained`, `stuck` (same slide and action
+on an unchanged deck), `stale` or `failed`; each step reports `target`, `action`,
+`result` or `error`, and `timingsMs` has `observe`, `decide`, `act` and `total`.
+`verify` checks an expectation against the current slide headings and exits 0 for
+every outcome (`verified`, `not-verified` or `uncertain`):
+
+```powershell
+pptcli -q verify --session <id> --expect "The deck has an agenda slide" --allow-cloud
+```
 
 Default: Microsoft Decision 1.1 on GitHub Copilot, using GitHub CLI authentication.
 Override `PPTMCP_DECISION_ENDPOINT`, `PPTMCP_DECISION_FORMAT` (`systemone` or
@@ -183,7 +211,7 @@ Descriptions are kept in sync with the CLI source so the help output always refl
 
 ## 📋 Command Categories
 
-PptMcp.CLI provides **229 operations** across 33 command categories:
+PptMcp.CLI provides **231 operations** across 33 command categories:
 
 📚 **[Complete Feature Reference →](../../FEATURES.md)** - Full documentation with all operations
 

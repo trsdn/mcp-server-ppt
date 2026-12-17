@@ -29,7 +29,8 @@ internal sealed class Program
         var showBanner = !isQuiet && !isPiped;
 
         // Remove --quiet/-q from args before passing to Spectre.Console.Cli
-        var filteredArgs = args.Where(arg => !QuietFlags.Contains(arg, StringComparer.OrdinalIgnoreCase)).ToArray();
+        var filteredArgs = DecisionRunCommand.NormalizeStdinArguments(
+            args.Where(arg => !QuietFlags.Contains(arg, StringComparer.OrdinalIgnoreCase)).ToArray());
 
         if (filteredArgs.Length == 0)
         {
@@ -89,6 +90,14 @@ internal sealed class Program
             // Decision settings are persisted by the CLI and do not require a daemon or a session.
             config.AddCommand<DecisionCommand>("decision")
                 .WithDescription("Inspect and configure the local decision feature switch and endpoint.");
+
+            // Top-level decision commands: same requests as 'slide choose|run|verify'.
+            config.AddCommand<DecisionChooseCommand>("choose")
+                .WithDescription("Choose the slide that fits a goal, or resolve a plan of steps (same as 'slide choose').");
+            config.AddCommand<DecisionRunCommand>("run")
+                .WithDescription("Resolve and execute steps one at a time against the current deck (same as 'slide run').");
+            config.AddCommand<DecisionVerifyCommand>("verify")
+                .WithDescription("Check an expectation against the deck's slide headings (same as 'slide verify').");
 
             // Batch command — execute multiple commands in a single process launch
             config.AddCommand<BatchCommand>("batch")

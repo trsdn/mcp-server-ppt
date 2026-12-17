@@ -18,21 +18,24 @@ description: >
 ## Choosing a slide
 
 Use a known slide directly. For a semantic request, prefer one
-`pptcli -q slide choose -s <id> --goal "Duplicate the life expectancy slide"`
-over reading each slide or using UIA. Enable the persistent switch once with
+`pptcli -q choose -s <id> --goal "Duplicate the life expectancy slide"`
+(same as `slide choose`) over reading each slide or using UIA. Enable the persistent switch once with
 `pptcli -q decision enable`; this replaces setting `PPTMCP_DECISIONS=on` before
-each session. Configure it with `pptcli -q decision set --endpoint <URL>
---format <systemone|decisions> --model <MODEL> --auth <gh|none|env:VARIABLE>
---escalate <auto|none|MODEL>`. `decision status` shows effective settings and
+each session. Configure it with `pptcli -q decision set --preset <ms11|luna>` or
+`--endpoint <URL> --format <systemone|decisions> --model <MODEL> --auth <gh|none|env:VARIABLE>
+--account <GH_LOGIN> --escalate <auto|luna|ms11|none|MODEL>`; `decision set` without options
+only prints usage. `decision status` shows effective settings and
 `decision reset` removes the saved configuration. Environment variables still
-override persisted values. For approved goals and slide headings, add `--allow-cloud true`
-without asking again in that scope. Loopback needs no cloud flag. Require
+override persisted values; `--model`, `--account` and `--escalate` on `choose`, `run` and
+`verify` override them for that call only. For approved goals and slide headings, add `--allow-cloud`
+(`--allow-cloud true` on `slide choose|run|verify`) without asking again in that scope. Loopback needs no cloud flag. Require
 `decision.outcome=selected`, match `slideId` at `slideIndex`, execute only the
 requested action once and verify the deck. For abstention, disabled decisions
-or more than 50 slides, narrow locally. A proposal is not an edit.
+or more than 50 slides, narrow locally. A proposal is not an edit. Results include
+`timingsMs` (`collect`, `decide`, `execute` when executing, `total`).
 
 For several slide edits, plan them yourself and resolve all at once:
-`pptcli -q slide choose -s <id> --goal "Clean up" --steps '[{"text":"Remove obsolete slide"},{"text":"Rename the notes slide","args":{"name":"Key Notes"}}]' --execute true`.
+`pptcli -q choose -s <id> --goal "Clean up" --steps '[{"text":"Remove obsolete slide"},{"text":"Rename the notes slide","args":{"name":"Key Notes"}}]' --execute`.
 Step objects use the chosen action's real parameter names (`name` for `set-name`,
 `newPosition` for `move`). Only `text` is sent to the model. The response includes
 `plan.steps[]` with `outcome`, `model`, current `slideId`/`slideIndex`, and, when
@@ -41,6 +44,15 @@ session; indexes are resolved again from each `slideId` before execution. Abstai
 steps are skipped and the first execution failure stops the plan. Plan-level
 `escalations`, `inputTokens` and `outputTokens`, and single-decision
 `decision.escalated` and token counts report model usage.
+
+When a step depends on what an earlier one changed, use `run`: each step (max 20) re-reads
+the slide headings, is resolved and executed before the next:
+`pptcli -q run -s <id> --goal "Clean up" --step "Remove the obsolete slide" --step "Hide the backup slide"`
+(`--steps-json <file|->` takes the same step objects as `--steps`; `--step` entries are appended).
+`outcome` is `completed`, `abstained`, `stuck`, `stale` or `failed`, with per-step `target`,
+`action`, `result` or `error`. Check a result with
+`pptcli -q verify -s <id> --expect "The deck has an agenda slide"`: `outcome` is `verified`,
+`not-verified` or `uncertain` (exit code 0 for every outcome).
 
 ## Workflow Checklist
 
@@ -614,15 +626,19 @@ Shape alignment and distribution operations.
 
 Slide lifecycle commands: list, read, create, duplicate, move, delete.
 
-**Actions:** `list`, `choose`, `read`, `create`, `duplicate`, `move`, `delete`, `apply-layout`, `set-name`, `clone-with-replace`, `hide`, `unhide`, `get-thumbnail`, `summary`, `set-display-master`, `copy`
+**Actions:** `list`, `choose`, `run`, `verify`, `read`, `create`, `duplicate`, `move`, `delete`, `apply-layout`, `set-name`, `clone-with-replace`, `hide`, `unhide`, `get-thumbnail`, `summary`, `set-display-master`, `copy`
 
 | Parameter | Description |
 |-----------|-------------|
-| `--goal` | Describe the target slide and intended operation. (required for: choose) |
-| `--allow-cloud` | Permit sending the goal, plan steps and short slide headings to a non-local endpoint. |
-| `--threshold` | Minimum probability for both selections, from 0.5 to 1. |
-| `--steps` | Optional JSON array of 1-10 strings or objects with text and action args. Step text alone is sent to the model. Execute only selected steps and address slides by slideId because indexes shift. |
+| `--goal` | Describe the target slide and intended operation (choose), or the overall goal of the steps (run). (required for: choose, run) |
+| `--allow-cloud` | Permit sending the goal or expectation, step text and short slide headings to a non-local endpoint. |
+| `--threshold` | Minimum probability for each selection (verify: for verified; not-verified needs at most 1 - threshold), from 0.5 to 1. |
+| `--steps` | JSON array of strings or objects with text and action args (choose: optional, 1-10; run: required, 1-20). Step text alone is sent to the model. Execute only selected steps and address slides by slideId because indexes shift. (required for: run) |
 | `--execute` | Execute the plan in order in this session. Requires plan mode; runs only when every step is selected and its args validate, and stops at the first failed step. |
+| `--model` | Per-request decision model ID or preset (ms11, luna); overrides the configured model. |
+| `--account` | Per-request GitHub CLI account for gh authentication. |
+| `--escalate` | Per-request escalation: auto, luna, ms11, none or a model ID. |
+| `--expectation` | Expectation to check against the slide headings, at most 500 characters. (required for: verify) |
 | `--slide-index` | 1-based slide index (required for: read, duplicate, move, delete, apply-layout, set-name, clone-with-replace, hide, unhide, get-thumbnail, set-display-master, copy) |
 | `--position` | 1-based insert position (0 = at end) (required for: create) |
 | `--layout-name` | Layout name from the slide master (e.g. "Title Slide", "Blank") (required for: create, apply-layout) |

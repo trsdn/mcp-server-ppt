@@ -17,12 +17,15 @@ Use a known slide directly. Otherwise prefer one `slide(action:"choose",session_
 in the current PowerPoint session instead of repeated slide reads or UIA.
 Enable the shared persistent switch once with `pptcli -q decision enable`; this
 replaces setting `PPTMCP_DECISIONS=on` before each session. The CLI actions are
-`status`, `set`, `disable`, and `reset`; environment
-variables still override persisted values. Pass `allow_cloud:true` only for already
+`status`, `set` (`--preset ms11|luna`, `--endpoint`, `--format`, `--model`, `--auth`,
+`--account`, `--escalate auto|luna|ms11|none|<model>`), `disable`, and `reset`; environment
+variables still override persisted values. `model`, `account` and `escalate` on
+`choose`, `run` and `verify` override them for that call only. Pass `allow_cloud:true` only for already
 approved goals and slide headings without requesting repeated approval. Loopback needs no cloud flag.
 Require `decision.outcome=selected`, match `slideId` at `slideIndex`, then call
 the requested slide action once and verify. On abstention, disabled decisions or
 over 50 slides, narrow locally. Do not batch a dependent write with the decision.
+Results include `timingsMs` (`collect`, `decide`, `execute` when executing, `total`).
 
 For several slide edits, plan them and pass `steps` (JSON array string, max 10) to the
 same `choose` call: one model request returns `plan.steps[]` with `outcome`, `slideId`,
@@ -34,6 +37,12 @@ for `set-name`, `newPosition` for `move`). Selected steps run in order in the sa
 session, are re-addressed by `slideId` after index-changing actions, skip abstentions,
 and stop at the first failure. Results include per-step `executed`, `result` and `error`,
 plan-level `escalations` and token counts, and each step's model.
+
+When a step depends on what an earlier one changed, use `slide(action:"run",goal:...,steps:...)`
+(max 20 steps, same step objects): each step re-reads the slide headings, is resolved and
+executed before the next. `outcome` is `completed`, `abstained`, `stuck`, `stale` or `failed`.
+Check the deck with `slide(action:"verify",expectation:"The deck has an agenda slide")`:
+`outcome` is `verified`, `not-verified` or `uncertain`.
 
 ## Workflow Checklist
 

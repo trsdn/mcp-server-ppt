@@ -146,7 +146,7 @@ public sealed class LocalDecisionPlanTests
         });
     }
 
-    private static async Task<T> WithEndpoint<T>(Func<string, string> respond, Func<Task<T>> run)
+    internal static async Task<T> WithEndpoint<T>(Func<string, string> respond, Func<Task<T>> run)
     {
         var port = FreePort();
         using var listener = new HttpListener();

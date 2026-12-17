@@ -72,6 +72,43 @@ public sealed class SlideChoiceResult : ResultBase
     public SlidePlanResult? Plan { get; init; }
 
     public long SearchMs { get; init; }
+
+    /// <summary>collect (reading slide headings), decide, execute (only when executing) and total milliseconds.</summary>
+    public IReadOnlyDictionary<string, long> TimingsMs { get; init; } = new Dictionary<string, long>();
+}
+
+/// <summary>A step-by-step slide run: every step is resolved against the deck as the previous steps left it.</summary>
+public sealed class SlideRunResult : ResultBase
+{
+    /// <summary>completed, abstained, stuck, stale or failed.</summary>
+    public required string Outcome { get; init; }
+    public required string Goal { get; init; }
+    public required IReadOnlyList<LocalDecisions.RunStepResult> Steps { get; init; }
+    public int CompletedSteps { get; init; }
+    public int Escalations { get; init; }
+    public int InputTokens { get; init; }
+    public int OutputTokens { get; init; }
+
+    /// <summary>observe, decide, act and total milliseconds.</summary>
+    public IReadOnlyDictionary<string, long> TimingsMs { get; init; } = new Dictionary<string, long>();
+}
+
+/// <summary>Whether an expectation holds for the deck's slide headings; every outcome is a successful call.</summary>
+public sealed class SlideVerifyResult : ResultBase
+{
+    /// <summary>verified, not-verified or uncertain.</summary>
+    public required string Outcome { get; init; }
+    public required string Expectation { get; init; }
+    public double? Probability { get; init; }
+    public double Threshold { get; init; }
+    public required string Model { get; init; }
+    public long DecisionMs { get; init; }
+    public bool Escalated { get; init; }
+    public int InputTokens { get; init; }
+    public int OutputTokens { get; init; }
+
+    /// <summary>collect (reading slide headings), decide and total milliseconds.</summary>
+    public IReadOnlyDictionary<string, long> TimingsMs { get; init; } = new Dictionary<string, long>();
 }
 
 /// <summary>All plan steps resolved against the deck as it was before any step ran.</summary>
