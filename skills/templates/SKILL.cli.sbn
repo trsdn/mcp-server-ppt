@@ -54,6 +54,15 @@ the slide headings, is resolved and executed before the next:
 `pptcli -q verify -s <id> --expect "The deck has an agenda slide"`: `outcome` is `verified`,
 `not-verified` or `uncertain` (exit code 0 for every outcome).
 
+To order only approved shape edits, use `run --allowed` instead of steps:
+`pptcli -q run -s <id> --goal "Update the heading" --allowed '[{"label":"Update heading","action":"text.set","args":{"slideIndex":1,"shapeName":"Title 1","text":"Overview"}}]'`.
+Supply 1–20 distinct edits with unique public labels. Each requires a positive `slideIndex`,
+exact `shapeName` and one nonblank string: `text.set` → `text`, `shape.set-alt-text` →
+`altText`, `shape.set-fill` → `colorHex` (`#RRGGBB` or `none`). No discovery. The model
+sees only the public goal, labels, action names and completion history; keep private details
+in `args`. Use `--allow-cloud` only with permission for those public fields. Each edit
+runs at most once in the same session; check `steps` because the model can finish early.
+
 ## Workflow Checklist
 
 | Step | Command | When |

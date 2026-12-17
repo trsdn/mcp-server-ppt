@@ -14,8 +14,9 @@ namespace PptMcp.Core.Commands.Slide;
     + "layout_name: 'Title Slide', 'Title and Content', 'Blank', 'Two Content', 'Section Header', 'Title Only' (from master). "
     + "Use 'list' to see all slides. 'read' for detailed slide info with all shapes. "
     + "'choose' selects a slide and action from a goal; plan mode is read-only unless execute is requested. "
-    + "'run' executes steps one at a time against the current deck; 'verify' checks an expectation against the slide headings. "
-    + "Only allow cloud with permission to send the goal, steps and slide headings. model/account/escalate override decision settings per call. "
+    + "'run' takes either steps against the current deck or allowed (approved shape edits in model-chosen order, no deck discovery). "
+    + "'verify' checks an expectation against the slide headings. Only allow cloud with permission to send the goal and step text/headings or public labels/action names. "
+    + "model/account/escalate override decision settings per call. "
     + "'summary' for presentation overview. 'clone-with-replace' for mail-merge style duplication. "
     + "All indices are 1-based. position=0 means 'at end'.")]
 public interface ISlideCommands
@@ -28,10 +29,10 @@ public interface ISlideCommands
 
     /// <summary>Choose an existing slide and operation in one model request; optional plan execution runs selected steps in this session.</summary>
     /// <param name="batch">Current PowerPoint session.</param>
-    /// <param name="goal">Describe the target slide and intended operation (choose), or the overall goal of the steps (run).</param>
-    /// <param name="allowCloud">Permit sending the goal or expectation, step text and short slide headings to a non-local endpoint.</param>
+    /// <param name="goal">Describe the target slide and intended operation (choose), or the overall goal (run). Keep private details out of the goal.</param>
+    /// <param name="allowCloud">Permit sending the goal or expectation and step text/slide headings or public labels/action names to a non-local endpoint.</param>
     /// <param name="threshold">Minimum probability for each selection (verify: for verified; not-verified needs at most 1 - threshold), from 0.5 to 1.</param>
-    /// <param name="steps">JSON array of strings or objects with text and action args (choose: optional, 1-10; run: required, 1-20). Step text alone is sent to the model. Execute only selected steps and address slides by slideId because indexes shift.</param>
+    /// <param name="steps">JSON array of strings or objects with text and action args (choose: optional, 1-10; run: 1-20 instead of allowed). Only step text, not args, goes to the model.</param>
     /// <param name="execute">Execute the plan in order in this session. Requires plan mode; runs only when every step is selected and its args validate, and stops at the first failed step.</param>
     /// <param name="model">Per-request decision model ID or preset (ms11, luna); overrides the configured model.</param>
     /// <param name="account">Per-request GitHub CLI account for gh authentication.</param>
@@ -40,18 +41,19 @@ public interface ISlideCommands
     SlideChoiceResult Choose(IPptBatch batch, string goal, bool allowCloud = false, double threshold = 0.75, string? steps = null, bool execute = false,
         string? model = null, string? account = null, string? escalate = null);
 
-    /// <summary>Run steps one at a time: each step re-reads the slide headings, is resolved against the current deck and executed before the next.</summary>
+    /// <summary>Resolve steps against current slide headings or let the model order approved shape edits in this session.</summary>
     /// <param name="batch">Current PowerPoint session.</param>
-    /// <param name="goal">Overall goal of the steps.</param>
-    /// <param name="steps">JSON array of 1-20 strings or objects with text and action args.</param>
-    /// <param name="allowCloud">Permit sending the goal, step text and short slide headings to a non-local endpoint.</param>
-    /// <param name="threshold">Minimum probability for both selections, from 0.5 to 1.</param>
+    /// <param name="goal">Overall public goal.</param>
+    /// <param name="steps">JSON array of 1-20 strings or objects with text and action args. Use either steps or allowed.</param>
+    /// <param name="allowCloud">Permit sending the goal and step text/slide headings or public labels/action names to a non-local endpoint.</param>
+    /// <param name="threshold">Minimum probability for each selection, from 0.5 to 1.</param>
     /// <param name="model">Per-request decision model ID or preset (ms11, luna).</param>
     /// <param name="account">Per-request GitHub CLI account for gh authentication.</param>
     /// <param name="escalate">Per-request escalation: auto, luna, ms11, none or a model ID.</param>
+    /// <param name="allowed">Run only, instead of steps: JSON array of 1-20 {label,action,args} edits. Use unique public labels. Local args: slideIndex (1-based), shapeName and text (text.set), altText (shape.set-alt-text) or colorHex (shape.set-fill: #RRGGBB or none).</param>
     [ServiceAction("run")]
-    SlideRunResult Run(IPptBatch batch, string goal, string steps, bool allowCloud = false, double threshold = 0.75,
-        string? model = null, string? account = null, string? escalate = null);
+    SlideRunResult Run(IPptBatch batch, string goal, string? steps = null, bool allowCloud = false, double threshold = 0.75,
+        string? model = null, string? account = null, string? escalate = null, string? allowed = null);
 
     /// <summary>Check whether an expectation holds for the deck's current slide headings: verified, not-verified or uncertain.</summary>
     /// <param name="batch">Current PowerPoint session.</param>

@@ -155,6 +155,30 @@ or `env:VARIABLE`), and `PPTMCP_DECISION_ESCALATE`. Only loopback HTTP may omit 
 Non-loopback requests require cloud consent each time. Set `PPTMCP_DECISIONS=off`
 to override and disable a persisted switch.
 
+### Ordering approved shape edits
+
+Use `pptcli run --allowed` or `pptcli slide run --allowed` **instead of** `--step`,
+`--steps-json` or `--steps` when the targets and values are already approved. Pass
+an inline JSON array of 1–20 distinct edits with unique public labels (1–200 characters):
+
+```powershell
+$edits = '[{"label":"Update heading","action":"text.set","args":{"slideIndex":1,"shapeName":"Title 1","text":"Overview"}},{"label":"Highlight heading","action":"shape.set-fill","args":{"slideIndex":1,"shapeName":"Title 1","colorHex":"#0078D4"}}]'
+pptcli -q run -s <id> --goal "Update the heading before highlighting it" --allowed $edits
+```
+
+Each `args` object must contain exactly a positive `slideIndex`, an exact nonblank
+`shapeName`, and the action's nonblank string value: `text` for `text.set`,
+`altText` for `shape.set-alt-text`, or `colorHex` (`#RRGGBB` or `none`) for `shape.set-fill`.
+All entries are validated before inference. No headings or shapes are enumerated.
+The model chooses a whole edit at a time, never a target and action separately.
+Each runs at most once in the current session; the model may finish early after an edit.
+Check `completedSteps` and `steps` for what ran.
+
+Only the public goal, labels, action names and completion history go to the decision
+endpoint. Keep identifiers, values and other private details out of the goal and labels.
+Arguments and results stay local. The same decision settings, threshold and cloud
+consent rules apply (`--allow-cloud`, or `--allow-cloud true` on `slide run`).
+
 ## Batch execution
 
 `pptcli batch` accepts a JSON array from a file or NDJSON from stdin and returns one

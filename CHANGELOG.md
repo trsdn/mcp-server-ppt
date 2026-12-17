@@ -21,6 +21,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `slide choose`. Choose, run and verify accept per-call `model`, `account` and
   `escalate` overrides and report `timingsMs`; `decision set` adds `--preset ms11|luna`
   and `--account`, and prints usage without saving when no option is given.
+- `pptcli run --allowed`, `slide run --allowed` and MCP `slide(action:"run", allowed:...)`
+  let the model order approved text, alt-text and fill edits without discovering deck
+  content. Targets, values and results stay local. Use `allowed` instead of steps.
 
 - **Persistent CLI batch RPC connection**: `pptcli batch` now reuses a single named-pipe
   connection and StreamJsonRpc proxy for its sequential commands. A transport failure

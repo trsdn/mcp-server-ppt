@@ -4,6 +4,8 @@ using System.Text.Json;
 using LocalDecisions;
 using PptMcp.ComInterop;
 using PptMcp.ComInterop.Session;
+using PptMcp.Core.Commands.Shape;
+using PptMcp.Core.Commands.Text;
 using PptMcp.Core.Models;
 
 namespace PptMcp.Core.Commands.Slide;
@@ -144,14 +146,29 @@ public class SlideCommands : ISlideCommands
         };
     }
 
-    public SlideRunResult Run(IPptBatch batch, string goal, string steps, bool allowCloud = false, double threshold = 0.75,
-        string? model = null, string? account = null, string? escalate = null)
+    public SlideRunResult Run(IPptBatch batch, string goal, string? steps = null, bool allowCloud = false, double threshold = 0.75,
+        string? model = null, string? account = null, string? escalate = null, string? allowed = null)
     {
         using var decisionScope = LocalDecision.Override(model, account, escalate);
+        if (allowed is not null)
+        {
+            if (steps is not null)
+                throw new ArgumentException("Use either steps or allowed, not both.");
+
+            // Bind the exact target and value before inference. This mode never collects slide headings.
+            var edits = new Dictionary<AllowedAction, Func<OperationResult>>();
+            var bounded = LocalDecision.RunAllowedAsync(goal, allowed,
+                    operation => edits.Add(operation, BindShapeEdit(batch, operation)),
+                    (operation, _) => Task.FromResult<object?>(edits[operation]()),
+                    allowCloud, threshold)
+                .GetAwaiter().GetResult();
+            return ToSlideRunResult(bounded);
+        }
+
         LocalDecision.EnsureEnabled(allowCloud, prefetch: true);
         ArgumentException.ThrowIfNullOrWhiteSpace(goal);
         var runSteps = ToRunSteps(ParseSteps(steps, LocalDecision.MaxRunSteps)
-            ?? throw new ArgumentException("run requires steps: a JSON array of strings or objects with text and args.", nameof(steps)));
+            ?? throw new ArgumentException("run requires either steps or allowed.", nameof(steps)));
 
         // Each callback marshals its COM work onto the PowerPoint STA; the decision calls stay off it.
         var result = LocalDecision.RunAsync(goal, "slide", runSteps,
@@ -162,6 +179,47 @@ public class SlideCommands : ISlideCommands
                 allowCloud, threshold, ActionDescriptions)
             .GetAwaiter().GetResult();
         return ToSlideRunResult(result);
+    }
+
+    private static Func<OperationResult> BindShapeEdit(IPptBatch batch, AllowedAction operation)
+    {
+        return operation.Action switch
+        {
+            "text.set" => Bind("text", new TextCommands().SetText),
+            "shape.set-alt-text" => Bind("altText", new ShapeCommands().SetAltText),
+            "shape.set-fill" => Bind("colorHex", new ShapeCommands().SetFill),
+            _ => throw new ArgumentException("Allowed edits must use text.set, shape.set-alt-text or shape.set-fill.")
+        };
+
+        Func<OperationResult> Bind(string valueName, Func<IPptBatch, int, string, string, OperationResult> edit)
+        {
+            operation.RequireArguments("slideIndex", "shapeName", valueName);
+            var slide = operation.Args.GetProperty("slideIndex");
+            if (slide.ValueKind != JsonValueKind.Number || !slide.TryGetInt32(out var index) || index < 1)
+                throw new ArgumentException("slideIndex must be a positive integer.");
+            var shape = RequiredString("shapeName");
+            var value = RequiredString(valueName);
+            if (valueName == "colorHex" && !value.Equals("none", StringComparison.OrdinalIgnoreCase) &&
+                !(value.Length == 7 && value[0] == '#' && value.Skip(1).All(char.IsAsciiHexDigit)))
+                throw new ArgumentException("colorHex must be #RRGGBB or none.");
+
+            return () =>
+            {
+                var result = edit(batch, index, shape, value);
+                if (!result.Success)
+                    throw new InvalidOperationException(result.ErrorMessage ?? "The shape edit returned success=false.");
+                return result;
+            };
+        }
+
+        string RequiredString(string name)
+        {
+            var arg = operation.Args.GetProperty(name);
+            var text = arg.ValueKind == JsonValueKind.String ? arg.GetString() : null;
+            if (string.IsNullOrWhiteSpace(text) || text.Contains('\0'))
+                throw new ArgumentException($"{name} must be a non-empty string without null characters.");
+            return text;
+        }
     }
 
     public SlideVerifyResult Verify(IPptBatch batch, string expectation, bool allowCloud = false, double threshold = 0.75,
