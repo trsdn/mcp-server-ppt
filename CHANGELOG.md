@@ -14,6 +14,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   switch and endpoint configuration, replacing per-session environment setup.
   Plan results surface escalation/token/model usage, and `execute:true` can run
   selected plan steps by stable slide ID, stopping on the first failure.
+- `slide run` / `pptcli run` / `slide(action: "run")` executes up to 20 steps one at a
+  time, re-reading the slide headings and resolving each step against the current deck;
+  `slide verify` / `pptcli verify` / `slide(action: "verify")` checks an expectation
+  (verified, not-verified or uncertain). `pptcli choose` is a top-level alias of
+  `slide choose`. Choose, run and verify accept per-call `model`, `account` and
+  `escalate` overrides and report `timingsMs`; `decision set` adds `--preset ms11|luna`
+  and `--account`, and prints usage without saving when no option is given.
 
 - **Persistent CLI batch RPC connection**: `pptcli batch` now reuses a single named-pipe
   connection and StreamJsonRpc proxy for its sequential commands. A transport failure

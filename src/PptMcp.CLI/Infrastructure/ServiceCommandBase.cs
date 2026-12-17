@@ -74,12 +74,9 @@ internal abstract class ServiceCommandBase<TSettings> : AsyncCommand<TSettings>
         try
         {
             (command, args) = Route(settings, action);
-            if (command == PptMcp.Generated.ServiceRegistry.Slide.ChooseCommand)
+            if (DecisionPreflight.Applies(command))
             {
-                // The caller can opt out even when a previously enabled service is still running.
-                var parameters = JsonSerializer.SerializeToElement(args, ServiceProtocol.JsonOptions);
-                LocalDecisions.LocalDecision.EnsureEnabled(
-                    parameters.TryGetProperty("allowCloud", out var flag) && flag.ValueKind == JsonValueKind.True);
+                DecisionPreflight.Check(JsonSerializer.SerializeToElement(args, ServiceProtocol.JsonOptions));
             }
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)

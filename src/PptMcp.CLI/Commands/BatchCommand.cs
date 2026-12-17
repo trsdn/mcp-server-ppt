@@ -60,12 +60,11 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
                 WriteError($"Command at index {i} is missing the 'command' field.");
                 return 1;
             }
-            if (commands[i].Command.Equals(PptMcp.Generated.ServiceRegistry.Slide.ChooseCommand, StringComparison.OrdinalIgnoreCase))
+            if (DecisionPreflight.Applies(commands[i].Command))
             {
                 try
                 {
-                    LocalDecisions.LocalDecision.EnsureEnabled(commands[i].Args is { ValueKind: JsonValueKind.Object } args
-                        && args.TryGetProperty("allowCloud", out var consent) && consent.ValueKind == JsonValueKind.True);
+                    DecisionPreflight.Check(commands[i].Args);
                 }
                 catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
                 {

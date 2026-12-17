@@ -304,7 +304,8 @@ public sealed class SlideDecisionExecutionTests
             {
                 context = await listener.GetContextAsync();
             }
-            catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException)
+            // Stop can race this call; GetContextAsync then throws InvalidOperationException.
+            catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException || !listener.IsListening)
             {
                 return requests.ToArray();
             }

@@ -146,7 +146,7 @@ public sealed class LocalDecisionPlanTests
         });
     }
 
-    private static async Task<T> WithEndpoint<T>(Func<string, string> respond, Func<Task<T>> run)
+    internal static async Task<T> WithEndpoint<T>(Func<string, string> respond, Func<Task<T>> run)
     {
         var port = FreePort();
         using var listener = new HttpListener();
@@ -161,7 +161,8 @@ public sealed class LocalDecisionPlanTests
                 {
                     context = await listener.GetContextAsync();
                 }
-                catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException)
+                // Stop can race the IsListening check; GetContextAsync then throws InvalidOperationException.
+                catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException || !listener.IsListening)
                 {
                     return;
                 }

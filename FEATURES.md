@@ -1,6 +1,6 @@
 # PptMcp - Complete Feature Reference
 
-**33 specialized tools with 229 operations for comprehensive PowerPoint automation**
+**33 specialized tools with 231 operations for comprehensive PowerPoint automation**
 
 > Generated from the source of truth: the action enums emitted by the source generators
 > (`ServiceRegistry.*.g.cs`) plus the hand-written `file` tool. Do not edit counts by hand.
@@ -35,12 +35,14 @@ MCP tool / CLI command: `file`
 
 ---
 
-## 📄 Slide Operations (16 operations)
+## 📄 Slide Operations (18 operations)
 
 MCP tool / CLI command: `slide`
 
 - `list`
 - `choose`
+- `run`
+- `verify`
 - `read`
 - `create`
 - `duplicate`
@@ -487,7 +489,7 @@ MCP tool / CLI command: `window`
 | Tool | Operations |
 |------|-----------|
 | `file` | 6 |
-| `slide` | 16 |
+| `slide` | 18 |
 | `shape` | 35 |
 | `text` | 18 |
 | `slidetable` | 13 |
@@ -519,7 +521,7 @@ MCP tool / CLI command: `window`
 | `printoptions` | 2 |
 | `vba` | 6 |
 | `window` | 7 |
-| **Total (33 tools)** | **229** |
+| **Total (33 tools)** | **231** |
 
 ---
 

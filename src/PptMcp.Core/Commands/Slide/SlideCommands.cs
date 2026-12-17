@@ -29,66 +29,40 @@ public class SlideCommands : ISlideCommands
         ["slide.delete"] = "remove a slide"
     };
 
-    public SlideChoiceResult Choose(IPptBatch batch, string goal, bool allowCloud = false, double threshold = 0.75, string? steps = null, bool execute = false)
+    public SlideChoiceResult Choose(IPptBatch batch, string goal, bool allowCloud = false, double threshold = 0.75, string? steps = null, bool execute = false,
+        string? model = null, string? account = null, string? escalate = null)
     {
-        LocalDecision.EnsureEnabled(allowCloud);
+        var total = Stopwatch.StartNew();
+        using var decisionScope = LocalDecision.Override(model, account, escalate);
+        // Checks the switch and consent before any slide is read, and starts the gh token fetch in this long-lived process.
+        LocalDecision.EnsureEnabled(allowCloud, prefetch: true);
         ArgumentException.ThrowIfNullOrWhiteSpace(goal);
         var plan = ParseSteps(steps);
         if (execute && plan is null)
             throw new ArgumentException("The execute option requires plan mode: provide one or more steps.", nameof(execute));
 
         var timer = Stopwatch.StartNew();
-        var candidates = batch.Execute((ctx, ct) =>
-        {
-            var result = new List<(int Index, int Id, string Heading)>();
-            dynamic slides = ctx.Presentation.Slides;
-            try
-            {
-                int count = slides.Count;
-                if (count > 50)
-                    throw new ArgumentException("Slide choice supports up to 50 slides. No partial deck was sent.");
-                for (int i = 1; i <= count; i++)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    dynamic slide = slides.Item(i);
-                    try
-                    {
-                        string heading = ReadHeading(slide);
-                        if (!string.IsNullOrWhiteSpace(heading))
-                            result.Add((i, (int)slide.SlideID, heading[..Math.Min(heading.Length, 180)]));
-                    }
-                    finally
-                    {
-                        ComUtilities.Release(ref slide!);
-                    }
-                }
-
-                return result;
-            }
-            finally
-            {
-                ComUtilities.Release(ref slides!);
-            }
-        });
+        var candidates = CollectCandidates(batch);
         timer.Stop();
+        var collectMs = timer.ElapsedMilliseconds;
 
         // The network call must not hold the PowerPoint STA. Never use a model-supplied index.
-        var targets = candidates.ToDictionary(c => c.Id.ToString(CultureInfo.InvariantCulture), c => c.Heading);
-        var actions = Generated.ServiceRegistry.Slide.ValidActions
-            .Where(a => a is not ("list" or "create" or "summary" or "choose"))
-            .Select(a => "slide." + a).ToArray();
+        var targets = Targets(candidates);
+        var actions = DecisionActions();
         if (plan is not null)
         {
+            var decideTimer = Stopwatch.StartNew();
             var resolved = LocalDecision.ChoosePlanAsync(goal, "slide", targets, actions,
                     plan.Select(step => step.Text).ToArray(), allowCloud, threshold, ActionDescriptions)
                 .GetAwaiter().GetResult();
+            var decideMs = decideTimer.ElapsedMilliseconds;
 
             var candidatesById = candidates.ToDictionary(
                 candidate => candidate.Id.ToString(CultureInfo.InvariantCulture),
                 StringComparer.Ordinal);
             var planSteps = resolved.Steps.Select(step =>
             {
-                (int Index, int Id, string Heading) match = default;
+                SlideCandidate match = default;
                 if (step.Target is not null && !candidatesById.TryGetValue(step.Target, out match))
                     throw new InvalidOperationException($"Decision returned unknown slide ID '{step.Target}'.");
 
@@ -106,8 +80,10 @@ public class SlideCommands : ISlideCommands
                 };
             }).ToArray();
 
+            long? executeMs = null;
             if (execute)
             {
+                var executeTimer = Stopwatch.StartNew();
                 planSteps = ExecuteSelectedPlanSteps(
                     planSteps,
                     resolved.Outcome,
@@ -127,6 +103,7 @@ public class SlideCommands : ISlideCommands
                         var result = ExecutePlannedAction(batch, step.Action!, currentIndex, stepArguments);
                         return new SlidePlanStepExecution(currentIndex, result);
                     }).ToArray();
+                executeMs = executeTimer.ElapsedMilliseconds;
             }
 
             var failedStep = planSteps.FirstOrDefault(step => step.Error is not null);
@@ -146,12 +123,15 @@ public class SlideCommands : ISlideCommands
                     OutputTokens = resolved.OutputTokens,
                     Steps = planSteps
                 },
-                SearchMs = timer.ElapsedMilliseconds
+                SearchMs = collectMs,
+                TimingsMs = ChoiceTimings(collectMs, decideMs, executeMs, total.ElapsedMilliseconds)
             };
         }
 
+        var singleDecideTimer = Stopwatch.StartNew();
         var decision = LocalDecision.ChooseAsync(goal, "slide", targets, actions, allowCloud, threshold, ActionDescriptions)
             .GetAwaiter().GetResult();
+        var singleDecideMs = singleDecideTimer.ElapsedMilliseconds;
         var selected = candidates.SingleOrDefault(c => c.Id.ToString(CultureInfo.InvariantCulture) == decision.Target);
         return new SlideChoiceResult
         {
@@ -159,11 +139,179 @@ public class SlideCommands : ISlideCommands
             Decision = decision,
             SlideIndex = decision.Target is null ? null : selected.Index,
             SlideId = decision.Target is null ? null : selected.Id,
-            SearchMs = timer.ElapsedMilliseconds
+            SearchMs = collectMs,
+            TimingsMs = ChoiceTimings(collectMs, singleDecideMs, null, total.ElapsedMilliseconds)
         };
     }
 
-    internal static PlanStepInput[]? ParseSteps(string? steps)
+    public SlideRunResult Run(IPptBatch batch, string goal, string steps, bool allowCloud = false, double threshold = 0.75,
+        string? model = null, string? account = null, string? escalate = null)
+    {
+        using var decisionScope = LocalDecision.Override(model, account, escalate);
+        LocalDecision.EnsureEnabled(allowCloud, prefetch: true);
+        ArgumentException.ThrowIfNullOrWhiteSpace(goal);
+        var runSteps = ToRunSteps(ParseSteps(steps, LocalDecision.MaxRunSteps)
+            ?? throw new ArgumentException("run requires steps: a JSON array of strings or objects with text and args.", nameof(steps)));
+
+        // Each callback marshals its COM work onto the PowerPoint STA; the decision calls stay off it.
+        var result = LocalDecision.RunAsync(goal, "slide", runSteps,
+                _ => Task.FromResult(Observe(CollectCandidates(batch))),
+                (step, target, action, _) => Task.FromResult<object?>(ActOnSlide(step, target, action,
+                    () => ReadSlideIds(batch),
+                    (slideAction, index, arguments) => ExecutePlannedAction(batch, slideAction, index, arguments))),
+                allowCloud, threshold, ActionDescriptions)
+            .GetAwaiter().GetResult();
+        return ToSlideRunResult(result);
+    }
+
+    public SlideVerifyResult Verify(IPptBatch batch, string expectation, bool allowCloud = false, double threshold = 0.75,
+        string? model = null, string? account = null, string? escalate = null)
+    {
+        var total = Stopwatch.StartNew();
+        using var decisionScope = LocalDecision.Override(model, account, escalate);
+        LocalDecision.EnsureEnabled(allowCloud, prefetch: true);
+        ArgumentException.ThrowIfNullOrWhiteSpace(expectation);
+
+        var timer = Stopwatch.StartNew();
+        var candidates = CollectCandidates(batch);
+        var collectMs = timer.ElapsedMilliseconds;
+        timer.Restart();
+        var verdict = LocalDecision.VerifyAsync(expectation, "presentation", ObservedState(candidates), allowCloud, threshold)
+            .GetAwaiter().GetResult();
+        var decideMs = timer.ElapsedMilliseconds;
+        return new SlideVerifyResult
+        {
+            Success = true,
+            Outcome = verdict.Outcome,
+            Expectation = verdict.Expectation,
+            Probability = verdict.Probability,
+            Threshold = verdict.Threshold,
+            Model = verdict.Model,
+            DecisionMs = verdict.DecisionMs,
+            Escalated = verdict.Escalated,
+            InputTokens = verdict.InputTokens,
+            OutputTokens = verdict.OutputTokens,
+            TimingsMs = new Dictionary<string, long>
+            {
+                ["collect"] = collectMs,
+                ["decide"] = decideMs,
+                ["total"] = total.ElapsedMilliseconds
+            }
+        };
+    }
+
+    private static Dictionary<string, long> ChoiceTimings(long collectMs, long decideMs, long? executeMs, long totalMs)
+    {
+        var timings = new Dictionary<string, long> { ["collect"] = collectMs, ["decide"] = decideMs };
+        if (executeMs is { } execute) timings["execute"] = execute;
+        timings["total"] = totalMs;
+        return timings;
+    }
+
+    /// <summary>Slide headings the decision model sees: up to 50 slides, blank headings skipped, at most 180 characters each.</summary>
+    private static List<SlideCandidate> CollectCandidates(IPptBatch batch) =>
+        batch.Execute((ctx, ct) =>
+        {
+            var result = new List<SlideCandidate>();
+            dynamic slides = ctx.Presentation.Slides;
+            try
+            {
+                int count = slides.Count;
+                if (count > 50)
+                    throw new ArgumentException("Slide choice supports up to 50 slides. No partial deck was sent.");
+                for (int i = 1; i <= count; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    dynamic slide = slides.Item(i);
+                    try
+                    {
+                        string heading = ReadHeading(slide);
+                        if (!string.IsNullOrWhiteSpace(heading))
+                            result.Add(new SlideCandidate(i, (int)slide.SlideID, heading[..Math.Min(heading.Length, 180)]));
+                    }
+                    finally
+                    {
+                        ComUtilities.Release(ref slide!);
+                    }
+                }
+
+                return result;
+            }
+            finally
+            {
+                ComUtilities.Release(ref slides!);
+            }
+        });
+
+    internal static Dictionary<string, string> Targets(IReadOnlyList<SlideCandidate> candidates) =>
+        candidates.ToDictionary(c => c.Id.ToString(CultureInfo.InvariantCulture), c => c.Heading, StringComparer.Ordinal);
+
+    /// <summary>Slide actions the model may pick: everything that acts on one existing slide.</summary>
+    internal static string[] DecisionActions() =>
+        Generated.ServiceRegistry.Slide.ValidActions
+            .Where(a => a is not ("list" or "create" or "summary" or "choose" or "run" or "verify"))
+            .Select(a => "slide." + a).ToArray();
+
+    /// <summary>The run observation: the choose candidates, with the joined headings as the change signature.</summary>
+    internal static RunObservation Observe(IReadOnlyList<SlideCandidate> candidates) =>
+        new(Targets(candidates), DecisionActions(), string.Join("\n", candidates.Select(c => c.Heading)));
+
+    /// <summary>Compact JSON of the choose candidates for verify.</summary>
+    internal static string ObservedState(IReadOnlyList<SlideCandidate> candidates) =>
+        JsonSerializer.Serialize(candidates.Select(c => new { slideId = c.Id, slideIndex = c.Index, heading = c.Heading }));
+
+    internal static RunStepInput[] ToRunSteps(IReadOnlyList<PlanStepInput> steps) =>
+        steps.Select(step => new RunStepInput(step.Text,
+            step.Arguments.Count == 0 ? null : JsonSerializer.SerializeToElement(step.Arguments))).ToArray();
+
+    internal static IReadOnlyDictionary<string, JsonElement> ArgumentsOf(RunStepInput step) =>
+        step.Args is { ValueKind: JsonValueKind.Object } args
+            ? args.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.Clone(), StringComparer.Ordinal)
+            : new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Executes one run step exactly like a selected plan step: validate the step's args for the chosen action, re-address
+    /// the slide by its ID and run the action. A vanished slide is stale; a result with success=false fails the step.
+    /// </summary>
+    internal static ResultBase ActOnSlide(
+        RunStepInput step,
+        string target,
+        string action,
+        Func<IReadOnlyList<int>> currentSlideIds,
+        Func<string, int, IReadOnlyDictionary<string, JsonElement>, ResultBase> execute)
+    {
+        var arguments = ValidateActionArguments(action, ArgumentsOf(step));
+        if (!int.TryParse(target, NumberStyles.None, CultureInfo.InvariantCulture, out var slideId))
+            throw new InvalidOperationException($"Decision returned an invalid slide ID '{target}'.");
+        var index = currentSlideIds().ToList().IndexOf(slideId);
+        if (index < 0)
+            throw new StaleTargetException($"Slide ID {slideId} no longer exists in this presentation.");
+
+        var result = execute(action, index + 1, arguments);
+        if (!result.Success)
+            throw new InvalidOperationException(result.ErrorMessage ?? "The slide action returned success=false.");
+        return result;
+    }
+
+    internal static SlideRunResult ToSlideRunResult(RunResult result)
+    {
+        var stopped = result.Outcome == "completed" || result.Steps.Count == 0 ? null : result.Steps[^1];
+        return new SlideRunResult
+        {
+            Success = result.Outcome == "completed",
+            ErrorMessage = stopped is null ? null : stopped.Error ?? $"Run {result.Outcome} at step {stopped.Step}.",
+            Outcome = result.Outcome,
+            Goal = result.Goal,
+            Steps = result.Steps,
+            CompletedSteps = result.CompletedSteps,
+            Escalations = result.Escalations,
+            InputTokens = result.InputTokens,
+            OutputTokens = result.OutputTokens,
+            TimingsMs = result.TimingsMs
+        };
+    }
+
+    internal static PlanStepInput[]? ParseSteps(string? steps, int maxSteps = LocalDecision.MaxPlanSteps)
     {
         if (string.IsNullOrWhiteSpace(steps)) return null;
         JsonDocument document;
@@ -224,8 +372,8 @@ public class SlideCommands : ISlideCommands
             parsed.Add(new PlanStepInput(text, arguments));
         }
 
-        if (parsed.Count is < 1 or > LocalDecision.MaxPlanSteps)
-            throw new ArgumentException($"steps must contain 1-{LocalDecision.MaxPlanSteps} entries of 1-200 characters.", nameof(steps));
+        if (parsed.Count < 1 || parsed.Count > maxSteps)
+            throw new ArgumentException($"steps must contain 1-{maxSteps} entries of 1-200 characters.", nameof(steps));
         return parsed.ToArray();
     }
 
@@ -311,6 +459,9 @@ public class SlideCommands : ISlideCommands
     }
 
     private static int ResolveCurrentSlideIndex(IPptBatch batch, int slideId) =>
+        ResolveSlideIndexById(slideId, ReadSlideIds(batch));
+
+    private static int[] ReadSlideIds(IPptBatch batch) =>
         batch.Execute((ctx, ct) =>
         {
             dynamic slides = ctx.Presentation.Slides;
@@ -331,7 +482,7 @@ public class SlideCommands : ISlideCommands
                     }
                 }
 
-                return ResolveSlideIndexById(slideId, ids);
+                return ids;
             }
             finally
             {
@@ -463,6 +614,7 @@ public class SlideCommands : ISlideCommands
 
     internal sealed record PlanStepInput(string Text, IReadOnlyDictionary<string, JsonElement> Arguments);
     internal sealed record SlidePlanStepExecution(int SlideIndex, ResultBase Result);
+    internal readonly record struct SlideCandidate(int Index, int Id, string Heading);
 
     private static string ReadHeading(dynamic slide)
     {
