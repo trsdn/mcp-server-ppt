@@ -180,6 +180,7 @@ public static class LocalDecision
     private static readonly Dictionary<string, (Task<string> Token, DateTime Started, string? Stamp)> Tokens =
         new(StringComparer.OrdinalIgnoreCase);
     private static readonly AsyncLocal<DecisionOverrides?> Ambient = new();
+    private static readonly AsyncLocal<bool> RemoteCaller = new();
     private static readonly HttpClient Client = new(new SocketsHttpHandler
     {
         AllowAutoRedirect = false,
@@ -233,6 +234,19 @@ public static class LocalDecision
     private sealed class Scope(DecisionOverrides? previous) : IDisposable
     {
         public void Dispose() => Ambient.Value = previous;
+    }
+
+    /// <summary>Prevent a forwarded CLI invocation from using credentials local to the daemon process.</summary>
+    public static IDisposable RestrictDaemonAuth()
+    {
+        var previous = RemoteCaller.Value;
+        RemoteCaller.Value = true;
+        return new DaemonAuthScope(previous);
+    }
+
+    private sealed class DaemonAuthScope(bool previous) : IDisposable
+    {
+        public void Dispose() => RemoteCaller.Value = previous;
     }
 
     private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
@@ -340,6 +354,8 @@ public static class LocalDecision
             throw new InvalidOperationException(
                 $"Decisions are off. Run the `decision enable` command of this CLI, or set {Prefix}DECISIONS=on before starting this process.");
         var settings = BuildSettings(config, Ambient.Value);
+        if (RemoteCaller.Value && IsEnvAuth(settings.Auth))
+            throw new InvalidOperationException("Process-local decision authentication requires the managed CLI.");
         if (!settings.Url.IsLoopback && !allowCloud)
             throw new InvalidOperationException("Sending the goal, target labels and action names requires explicit cloud consent.");
         return settings;

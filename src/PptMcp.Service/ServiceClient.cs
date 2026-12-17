@@ -11,6 +11,7 @@ namespace PptMcp.Service;
 public sealed class ServiceClient : IDisposable
 {
     private readonly string _pipeName;
+    private readonly Func<ServiceRequest, Task<ServiceResponse>>? _local;
     private readonly TimeSpan _connectTimeout;
     private readonly TimeSpan _requestTimeout;
     private NamedPipeClientStream? _batchPipe;
@@ -20,6 +21,7 @@ public sealed class ServiceClient : IDisposable
     private bool _disposed;
 
     public static readonly TimeSpan DefaultConnectTimeout = TimeSpan.FromSeconds(5);
+    internal ServiceClient(Func<ServiceRequest, Task<ServiceResponse>> local) : this(string.Empty) => _local = local;
     public static readonly TimeSpan DefaultRequestTimeout = TimeSpan.FromHours(2); // Long enough that any --timeout value wins before the pipe does
 
     public ServiceClient(string pipeName, TimeSpan? connectTimeout = null, TimeSpan? requestTimeout = null)
@@ -35,6 +37,8 @@ public sealed class ServiceClient : IDisposable
     public async Task<ServiceResponse> SendAsync(ServiceRequest request, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_local is not null)
+            return await _local(request);
 
         using var pipe = ServiceSecurity.CreateClient(_pipeName);
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -82,6 +86,8 @@ public sealed class ServiceClient : IDisposable
     public async Task<ServiceResponse> SendBatchAsync(ServiceRequest request, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_local is not null)
+            return await _local(request);
         if (_batchFailure is not null)
         {
             throw _batchFailure;

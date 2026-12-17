@@ -304,7 +304,7 @@ internal sealed class Program
             daemonMutex.Dispose();
             return 0;
         }
-        var service = new Service.PptMcpService();
+        var service = new Service.PptMcpService { FastCli = FastInvocation.RunAsync };
 
         // Capture the UI synchronization context after Application starts
         SynchronizationContext? uiContext = null;

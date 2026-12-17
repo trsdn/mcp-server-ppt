@@ -21,6 +21,8 @@ internal static class DaemonAutoStart
     /// </summary>
     public static async Task<ServiceClient> EnsureAndConnectAsync(CancellationToken cancellationToken = default)
     {
+        if (FastInvocation.Connect() is { } local)
+            return local;
         var pipeName = GetPipeName();
 
         // Fast path: daemon already running and responsive

@@ -37,6 +37,7 @@
   <!-- Allow CLI and MCP Server tests to access internals -->
   <ItemGroup>
     <InternalsVisibleTo Include="PptMcp.CLI" />
+    <InternalsVisibleTo Include="pptcli" />
     <InternalsVisibleTo Include="PptMcp.McpServer" />
     <InternalsVisibleTo Include="PptMcp.CLI.Tests" />
     <InternalsVisibleTo Include="PptMcp.McpServer.Tests" />

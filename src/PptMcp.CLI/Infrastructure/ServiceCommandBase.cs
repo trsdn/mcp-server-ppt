@@ -1,6 +1,5 @@
 using System.Text.Json;
 using PptMcp.Service;
-using Spectre.Console;
 using Spectre.Console.Cli;
 
 namespace PptMcp.CLI.Infrastructure;
@@ -48,7 +47,7 @@ internal abstract class ServiceCommandBase<TSettings> : AsyncCommand<TSettings>
         var sessionId = GetSessionId(settings);
         if (RequiresSession && string.IsNullOrWhiteSpace(sessionId))
         {
-            AnsiConsole.MarkupLine("[red]Session ID is required. Use --session <id>[/]");
+            FastInvocation.MarkupLine("[red]Session ID is required. Use --session <id>[/]");
             return 1;
         }
 
@@ -56,7 +55,7 @@ internal abstract class ServiceCommandBase<TSettings> : AsyncCommand<TSettings>
         var rawAction = GetAction(settings);
         if (string.IsNullOrWhiteSpace(rawAction))
         {
-            AnsiConsole.MarkupLine("[red]Action is required.[/]");
+            FastInvocation.MarkupLine("[red]Action is required.[/]");
             return 1;
         }
 
@@ -64,7 +63,7 @@ internal abstract class ServiceCommandBase<TSettings> : AsyncCommand<TSettings>
         if (!ValidActions.Contains(action, StringComparer.OrdinalIgnoreCase))
         {
             var validList = string.Join(", ", ValidActions);
-            AnsiConsole.MarkupLine($"[red]Invalid action '{action}'. Valid actions: {validList}[/]");
+            FastInvocation.MarkupLine($"[red]Invalid action '{action}'. Valid actions: {validList}[/]");
             return 1;
         }
 
@@ -83,7 +82,7 @@ internal abstract class ServiceCommandBase<TSettings> : AsyncCommand<TSettings>
         {
             // Parameter validation failed (e.g., required param missing)
             // Return clean JSON error with exit code 1 instead of unhandled crash
-            Console.WriteLine(JsonSerializer.Serialize(
+            FastInvocation.Output.WriteLine(JsonSerializer.Serialize(
                 new { success = false, error = ex.Message },
                 ServiceProtocol.JsonOptions));
             return 1;
@@ -113,7 +112,7 @@ internal abstract class ServiceCommandBase<TSettings> : AsyncCommand<TSettings>
                 return WriteOutputToFile(result, outputPath);
             }
 
-            Console.WriteLine(result);
+            FastInvocation.Output.WriteLine(result);
             return 0;
         }
         else
@@ -121,7 +120,7 @@ internal abstract class ServiceCommandBase<TSettings> : AsyncCommand<TSettings>
             var errorJson = JsonSerializer.Serialize(
                 new { success = false, error = response.ErrorMessage },
                 ServiceProtocol.JsonOptions);
-            Console.WriteLine(errorJson);
+            FastInvocation.Output.WriteLine(errorJson);
             return 1;
         }
     }
@@ -153,12 +152,12 @@ internal abstract class ServiceCommandBase<TSettings> : AsyncCommand<TSettings>
                 if (doc.RootElement.TryGetProperty("mimeType", out var m)) metadata["mimeType"] = m.GetString();
                 if (doc.RootElement.TryGetProperty("sheetName", out var s)) metadata["sheetName"] = s.GetString();
                 if (doc.RootElement.TryGetProperty("rangeAddress", out var r)) metadata["rangeAddress"] = r.GetString();
-                Console.WriteLine(JsonSerializer.Serialize(metadata, ServiceProtocol.JsonOptions));
+                FastInvocation.Output.WriteLine(JsonSerializer.Serialize(metadata, ServiceProtocol.JsonOptions));
             }
             else
             {
                 File.WriteAllText(outputPath, result);
-                Console.WriteLine(JsonSerializer.Serialize(
+                FastInvocation.Output.WriteLine(JsonSerializer.Serialize(
                     new { success = true, outputPath },
                     ServiceProtocol.JsonOptions));
             }
@@ -166,7 +165,7 @@ internal abstract class ServiceCommandBase<TSettings> : AsyncCommand<TSettings>
         }
         catch (Exception ex)
         {
-            Console.WriteLine(JsonSerializer.Serialize(
+            FastInvocation.Output.WriteLine(JsonSerializer.Serialize(
                 new { success = false, error = $"Failed to write output: {ex.Message}" },
                 ServiceProtocol.JsonOptions));
             return 1;
