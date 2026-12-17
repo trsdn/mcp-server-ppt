@@ -1,6 +1,7 @@
 using System.Text.Json;
 using PptMcp.CLI.Commands;
 using PptMcp.CLI.Infrastructure;
+using PptMcp.Core.Commands.Slide;
 using PptMcp.Generated;
 using Spectre.Console.Cli;
 using Xunit;
@@ -16,6 +17,86 @@ namespace PptMcp.CLI.Tests.Unit;
 public sealed class DecisionActionCommandTests
 {
     private static readonly string[] TwoSteps = ["drop the old slide", "rename the agenda"];
+    private const string Allowed = """
+        [
+          {"label":"Update heading","action":"text.set","args":{"slideIndex":1,"shapeName":"Private title","text":"Local text"}},
+          {"label":"Describe diagram","action":"shape.set-alt-text","args":{"slideIndex":2,"shapeName":"Figure","altText":"Local description"}},
+          {"label":"Highlight summary","action":"shape.set-fill","args":{"slideIndex":3,"shapeName":"Box","colorHex":"#0078D4"}}
+        ]
+        """;
+
+    [Fact]
+    public void RunAllowed_ForwardsTheSameInlineArrayAndConsentSettingsThroughCliAndMcp()
+    {
+        var run = Parse<DecisionRunCommand.Settings>(
+            ["run", "-s", "s1", "--goal", "Publish", "--allowed", Allowed, "--model", "ms11", "--threshold", "0.9"]);
+        var (command, args) = DecisionRunCommand.BuildRequest(run);
+        Assert.Equal("slide.run", command);
+        Assert.True(DecisionPreflight.Applies(command));
+        var cli = JsonSerializer.SerializeToElement(args, JsonSerializerOptions.Web);
+        Assert.Equal(Allowed, cli.GetProperty("allowed").GetString());
+        Assert.Null(cli.GetProperty("steps").GetString());
+        var mcp = ServiceRegistry.Slide.RouteAction(SlideAction.Run, run.SessionId, (action, session, parameters) =>
+        {
+            Assert.Equal(command, action);
+            Assert.Equal("s1", session);
+            return JsonSerializer.Serialize(parameters, JsonSerializerOptions.Web);
+        }, goal: "Publish", allowed: Allowed, model: "ms11", threshold: 0.9);
+        Assert.True(JsonElement.DeepEquals(cli, JsonSerializer.Deserialize<JsonElement>(mcp)));
+
+        DecisionCommandUnitTests.WithIsolatedSettings(_ =>
+        {
+            var denied = Assert.Throws<InvalidOperationException>(() =>
+                ServiceRegistry.Slide.DispatchToCore(new SlideCommands(), SlideAction.Run, null!, mcp));
+            Assert.Contains("cloud consent", denied.Message, StringComparison.Ordinal);
+        }, new Dictionary<string, string> { ["PPTMCP_DECISIONS"] = "on" });
+    }
+
+    [Theory]
+    [InlineData("--step", "hide a slide")]
+    [InlineData("--steps-json", "missing.json")]
+    public void RunAllowed_RejectsMixedInputsBeforeReadingSteps(string option, string value)
+    {
+        var run = Parse<DecisionRunCommand.Settings>(["run", "-s", "s1", "--goal", "Publish", "--allowed", Allowed, option, value]);
+        var error = Assert.Throws<ArgumentException>(() => DecisionRunCommand.BuildRequest(run));
+        Assert.Contains("--allowed", error.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("shape.delete", """{"slideIndex":1,"shapeName":"Title"}""")]
+    [InlineData("text.replace", """{"slideIndex":1,"searchText":"a","replaceText":"b"}""")]
+    [InlineData("text.set", """{"slideIndex":0,"shapeName":"Title","text":"x"}""")]
+    [InlineData("text.set", """{"slideIndex":"1","shapeName":"Title","text":"x"}""")]
+    [InlineData("text.set", """{"slideIndex":1,"shapeName":" ","text":"x"}""")]
+    [InlineData("text.set", """{"slideIndex":1,"shapeName":"Title","text":42}""")]
+    [InlineData("text.set", """{"slideIndex":1,"shapeName":"Title","text":"x","sessionId":"other"}""")]
+    [InlineData("text.set", """{"slideIndex":1,"shapeName":"Title","shapeName":"Other","text":"x"}""")]
+    [InlineData("shape.set-alt-text", """{"slideIndex":1,"shapeName":"Title","text":"x"}""")]
+    [InlineData("shape.set-fill", """{"slideIndex":1,"shapeName":"Title","colorHex":"#FF00ZZ"}""")]
+    public void RunAllowed_RejectsInvalidLaterEditBeforeInference(string action, string args)
+    {
+        var allowed = $$$"""
+            [{"label":"First","action":"text.set","args":{"slideIndex":1,"shapeName":"Title","text":"Local"}},
+             {"label":"Second","action":"{{{action}}}","args":{{{args}}} }]
+            """;
+        DecisionCommandUnitTests.WithIsolatedSettings(_ =>
+        {
+            var json = JsonSerializer.Serialize(new { goal = "Publish", allowed });
+            Assert.Throws<ArgumentException>(() =>
+                ServiceRegistry.Slide.DispatchToCore(new SlideCommands(), SlideAction.Run, null!, json));
+        });
+    }
+
+    [Fact]
+    public void RunAllowed_RejectsMixingWithStepsInCore()
+    {
+        DecisionCommandUnitTests.WithIsolatedSettings(_ =>
+        {
+            var json = JsonSerializer.Serialize(new { goal = "Publish", allowed = Allowed, steps = """["hide a slide"]""" });
+            Assert.Throws<ArgumentException>(() =>
+                ServiceRegistry.Slide.DispatchToCore(new SlideCommands(), SlideAction.Run, null!, json));
+        });
+    }
 
     [Theory]
     [InlineData(new[] { "--allow-cloud" }, true)]

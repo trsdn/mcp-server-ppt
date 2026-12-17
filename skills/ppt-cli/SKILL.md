@@ -54,6 +54,15 @@ the slide headings, is resolved and executed before the next:
 `pptcli -q verify -s <id> --expect "The deck has an agenda slide"`: `outcome` is `verified`,
 `not-verified` or `uncertain` (exit code 0 for every outcome).
 
+To order only approved shape edits, use `run --allowed` instead of steps:
+`pptcli -q run -s <id> --goal "Update the heading" --allowed '[{"label":"Update heading","action":"text.set","args":{"slideIndex":1,"shapeName":"Title 1","text":"Overview"}}]'`.
+Supply 1–20 distinct edits with unique public labels. Each requires a positive `slideIndex`,
+exact `shapeName` and one nonblank string: `text.set` → `text`, `shape.set-alt-text` →
+`altText`, `shape.set-fill` → `colorHex` (`#RRGGBB` or `none`). No discovery. The model
+sees only the public goal, labels, action names and completion history; keep private details
+in `args`. Use `--allow-cloud` only with permission for those public fields. Each edit
+runs at most once in the same session; check `steps` because the model can finish early.
+
 ## Workflow Checklist
 
 | Step | Command | When |
@@ -630,14 +639,15 @@ Slide lifecycle commands: list, read, create, duplicate, move, delete.
 
 | Parameter | Description |
 |-----------|-------------|
-| `--goal` | Describe the target slide and intended operation (choose), or the overall goal of the steps (run). (required for: choose, run) |
-| `--allow-cloud` | Permit sending the goal or expectation, step text and short slide headings to a non-local endpoint. |
+| `--goal` | Describe the target slide and intended operation (choose), or the overall goal (run). Keep private details out of the goal. (required for: choose, run) |
+| `--allow-cloud` | Permit sending the goal or expectation and step text/slide headings or public labels/action names to a non-local endpoint. |
 | `--threshold` | Minimum probability for each selection (verify: for verified; not-verified needs at most 1 - threshold), from 0.5 to 1. |
-| `--steps` | JSON array of strings or objects with text and action args (choose: optional, 1-10; run: required, 1-20). Step text alone is sent to the model. Execute only selected steps and address slides by slideId because indexes shift. (required for: run) |
+| `--steps` | JSON array of strings or objects with text and action args (choose: optional, 1-10; run: 1-20 instead of allowed). Only step text, not args, goes to the model. |
 | `--execute` | Execute the plan in order in this session. Requires plan mode; runs only when every step is selected and its args validate, and stops at the first failed step. |
 | `--model` | Per-request decision model ID or preset (ms11, luna); overrides the configured model. |
 | `--account` | Per-request GitHub CLI account for gh authentication. |
 | `--escalate` | Per-request escalation: auto, luna, ms11, none or a model ID. |
+| `--allowed` | Run only, instead of steps: JSON array of 1-20 {label,action,args} edits. Use unique public labels. Local args: slideIndex (1-based), shapeName and text (text.set), altText (shape.set-alt-text) or colorHex (shape.set-fill: #RRGGBB or none). |
 | `--expectation` | Expectation to check against the slide headings, at most 500 characters. (required for: verify) |
 | `--slide-index` | 1-based slide index (required for: read, duplicate, move, delete, apply-layout, set-name, clone-with-replace, hide, unhide, get-thumbnail, set-display-master, copy) |
 | `--position` | 1-based insert position (0 = at end) (required for: create) |

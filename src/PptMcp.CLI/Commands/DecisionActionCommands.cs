@@ -14,7 +14,7 @@ internal abstract class DecisionCommandSettings : CommandSettings
     public string SessionId { get; init; } = string.Empty;
 
     [CommandOption("--allow-cloud")]
-    [Description("Permit sending the goal or expectation, step text and short slide headings to a non-local endpoint (--allow-cloud or --allow-cloud true)")]
+    [Description("Permit sending the goal or expectation and step text/slide headings or public labels/action names to a non-local endpoint (--allow-cloud or --allow-cloud true)")]
     public bool AllowCloud { get; init; }
 
     [CommandOption("--threshold <THRESHOLD>")]
@@ -77,16 +77,24 @@ internal sealed class DecisionChooseCommand : SlideDecisionCommand<DecisionChoos
     }
 }
 
-/// <summary><c>pptcli run</c>: resolve and execute steps one at a time against the current deck.</summary>
+/// <summary><c>pptcli run</c>: resolve slide steps or order approved shape edits.</summary>
 internal sealed class DecisionRunCommand : SlideDecisionCommand<DecisionRunCommand.Settings>
 {
     protected override string Action => ServiceRegistry.Slide.RunAction;
 
-    protected override (string command, object? args) Route(Settings settings, string action) =>
-        ServiceRegistry.Slide.RouteCliArgs(action, goal: settings.Goal,
-            steps: BuildSteps(settings.Step, settings.StepsJson, () => Console.In),
+    protected override (string command, object? args) Route(Settings settings, string action) => BuildRequest(settings);
+
+    internal static (string command, object? args) BuildRequest(Settings settings)
+    {
+        if (settings.Allowed is not null && (settings.Step is { Length: > 0 } || settings.StepsJson is not null))
+            throw new ArgumentException("Use --allowed instead of --step or --steps-json.");
+
+        return ServiceRegistry.Slide.RouteCliArgs(ServiceRegistry.Slide.RunAction, goal: settings.Goal,
+            steps: settings.Allowed is null ? BuildSteps(settings.Step, settings.StepsJson, () => Console.In) : null,
+            allowed: settings.Allowed,
             allowCloud: settings.AllowCloud, threshold: settings.Threshold,
             model: settings.Model, account: settings.Account, escalate: settings.Escalate);
+    }
 
     /// <summary>
     /// Merges --steps-json (a file, '-' for stdin, or an inline JSON array) with repeated --step texts, which are
@@ -124,7 +132,7 @@ internal sealed class DecisionRunCommand : SlideDecisionCommand<DecisionRunComma
             items.Add(JsonSerializer.SerializeToElement(text));
 
         if (items.Count == 0)
-            throw new ArgumentException("Provide at least one --step or --steps-json.");
+            throw new ArgumentException("Provide at least one --step or --steps-json, or use --allowed instead.");
         return JsonSerializer.Serialize(items);
     }
 
@@ -156,7 +164,7 @@ internal sealed class DecisionRunCommand : SlideDecisionCommand<DecisionRunComma
     internal sealed class Settings : DecisionCommandSettings
     {
         [CommandOption("--goal <GOAL>")]
-        [Description("Overall goal of the steps")]
+        [Description("Overall public goal")]
         public string? Goal { get; init; }
 
         [CommandOption("--step <TEXT>")]
@@ -166,6 +174,10 @@ internal sealed class DecisionRunCommand : SlideDecisionCommand<DecisionRunComma
         [CommandOption("--steps-json <FILE>")]
         [Description("JSON array of strings or {\"text\",\"args\"} objects: a file, '-' for stdin, or inline JSON")]
         public string? StepsJson { get; init; }
+
+        [CommandOption("--allowed <JSON>")]
+        [Description("Instead of steps: inline JSON array of 1-20 {label,action,args} edits in model-chosen order. Use public labels. Local args: slideIndex, shapeName and text (text.set), altText (shape.set-alt-text) or colorHex (shape.set-fill).")]
+        public string? Allowed { get; init; }
     }
 }
 

@@ -137,6 +137,11 @@ This package provides both **CLI** and **MCP Server** interfaces. Choose based o
 | **CLI** (`pptcli`) | Coding agents (Copilot, Cursor, Windsurf) | Fewer tokens — single tool, no large schemas. |
 | **MCP Server** | Conversational AI (Claude Desktop, VS Code Chat) | Rich tool discovery, persistent connection. |
 
+To let the decision model order only explicitly approved shape edits, use
+[`pptcli run --allowed`](src/PptMcp.CLI/README.md#ordering-approved-shape-edits)
+or [`slide(action:"run", allowed:...)`](src/PptMcp.McpServer/README.md#ordering-approved-shape-edits).
+Shape names, slide indexes, values and results stay local to the caller and PowerPoint, not the decision model.
+
 **Manual Installation:**
 ```powershell
 # Install MCP Server and CLI

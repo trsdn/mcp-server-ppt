@@ -77,7 +77,7 @@ public sealed class SlideChoiceResult : ResultBase
     public IReadOnlyDictionary<string, long> TimingsMs { get; init; } = new Dictionary<string, long>();
 }
 
-/// <summary>A step-by-step slide run: every step is resolved against the deck as the previous steps left it.</summary>
+/// <summary>Results of sequential slide steps or approved shape edits in model-chosen order.</summary>
 public sealed class SlideRunResult : ResultBase
 {
     /// <summary>completed, abstained, stuck, stale or failed.</summary>

@@ -35,6 +35,24 @@ and `escalate` override the decision settings for one call. See [endpoint settin
 
 **Requirements:** Windows OS + PowerPoint 2016+
 
+### Ordering approved shape edits
+
+For `slide(action:"run", session_id:..., goal:..., allowed:...)`, pass `allowed`
+**instead of** `steps` as a JSON **string** containing 1–20 distinct edits, for example:
+
+```json
+[{"label":"Update heading","action":"text.set","args":{"slideIndex":1,"shapeName":"Title 1","text":"Overview"}}]
+```
+
+Use a positive `slideIndex`, exact `shapeName` and one nonblank value:
+`text.set` → `text`, `shape.set-alt-text` → `altText`, or `shape.set-fill` →
+`colorHex` (`#RRGGBB` or `none`). All entries are checked before inference. The
+model picks whole edits in the current session, without reading slide headings,
+and can finish early. Check `completedSteps` and `steps`. Only the public goal,
+unique public labels (1–200 characters), action names and completion history go
+to the decision endpoint, never `args` or results. Keep private data out of
+the goal and labels. Non-local endpoints still require `allow_cloud:true`.
+
 ## 🚀 Installation
 
 **Quick Setup Options:**

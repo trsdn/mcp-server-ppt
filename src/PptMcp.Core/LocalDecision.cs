@@ -63,6 +63,18 @@ public sealed record VerifyResult(string Outcome, string Expectation, double? Pr
 /// <summary>One step of a run: the text the model resolves and the caller's arguments for the chosen action.</summary>
 public sealed record RunStepInput(string Text, JsonElement? Args = null);
 
+/// <summary>An indivisible caller-approved operation. Only the label and action name go to the model.</summary>
+public sealed record AllowedAction(string Label, string Action, JsonElement Args)
+{
+    /// <summary>Reject missing, extra or repeated arguments before starting a bounded run.</summary>
+    public void RequireArguments(params string[] names)
+    {
+        if (Args.EnumerateObject().Count() != names.Length ||
+            names.Any(name => !Args.TryGetProperty(name, out var value) || value.ValueKind is JsonValueKind.Null))
+            throw new ArgumentException($"{Action} requires exactly these args: {string.Join(", ", names)}.");
+    }
+}
+
 /// <summary>The current state: targets (ID → label), allow-listed actions, and an optional change signature.</summary>
 public sealed record RunObservation(IReadOnlyDictionary<string, string> Targets, IReadOnlyList<string> Actions,
     string? Signature = null);
@@ -93,12 +105,16 @@ public sealed record RunStepResult(int Step, string Text, string Outcome, string
     /// <summary>Why the step stopped the run.</summary>
     public string? Error { get; init; }
 
+    /// <summary>Category of a decision provider failure, when known.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ErrorCategory { get; init; }
+
     /// <summary>observe, decide and act milliseconds for this step.</summary>
     public IReadOnlyDictionary<string, long> TimingsMs { get; init; } = new Dictionary<string, long>();
 }
 
 /// <summary>
-/// completed (every step executed), abstained, stuck (same target and action again on an unchanged state),
+/// completed (every step executed or an approved subset finished), abstained, stuck (same target and action again on an unchanged state),
 /// stale (target vanished twice), or failed (an action threw).
 /// </summary>
 public sealed record RunResult(string Outcome, string Goal, IReadOnlyList<RunStepResult> Steps, int CompletedSteps)
@@ -762,6 +778,174 @@ public static class LocalDecision
 
         static Dictionary<string, long> Timings(long observe, long decide, long act) =>
             new() { ["observe"] = observe, ["decide"] = decide, ["act"] = act };
+    }
+
+    /// <summary>
+    /// Pick the next complete operation, never a target and action independently. Only the goal, public
+    /// labels, action names and completion history are model inputs; arguments and results stay local.
+    /// </summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
+        Justification = "Filtered decision and operation failures return a failed or stale step with the error and all completed steps. Caller cancellation propagates.")]
+    public static async Task<RunResult> RunAllowedAsync(string goal, string allowed, Action<AllowedAction> validate,
+        Func<AllowedAction, CancellationToken, Task<object?>> act, bool allowCloud = false, double threshold = 0.75,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(goal);
+        ArgumentNullException.ThrowIfNull(validate);
+        ArgumentNullException.ThrowIfNull(act);
+        if (!double.IsFinite(threshold) || threshold is < 0.5 or > 1)
+            throw new ArgumentException("Use a threshold of 0.5-1.");
+        var pending = ParseAllowed(allowed);
+        foreach (var operation in pending) validate(operation);
+        var options = pending.Select(item => $"{item.Action}: {item.Label}")
+            .Append("Done: the completed operations already satisfy the goal.").ToArray();
+        var remaining = Enumerable.Range(0, pending.Count).ToList();
+        var settings = ReadSettings(allowCloud);
+        var total = Stopwatch.StartNew();
+        var steps = new List<RunStepResult>();
+        var completed = new List<string>();
+        var outcome = "completed";
+        long decideMs = 0, actMs = 0;
+        int input = 0, output = 0, escalations = 0;
+        while (remaining.Count > 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var state = JsonSerializer.Serialize(new { goal, completed });
+            var question = Ask("q0", options, "Which single approved operation should run next to achieve the goal? " +
+                "Respect prerequisites. Choose Done only if the completed operations already satisfy the goal.");
+            // Never reassign a consumed choice ID to a different operation.
+            for (var i = 0; i < pending.Count; i++)
+                if (!remaining.Contains(i)) question.Criteria.Remove($"c{i}");
+            if (completed.Count == 0) question.Criteria.Remove($"c{pending.Count}");
+            var timer = Stopwatch.StartNew();
+            var selected = settings;
+            int index;
+            double? score;
+            try
+            {
+                (index, score) = await PickAsync(selected);
+                if (index < 0 && settings.Escalation is { } escalation)
+                {
+                    selected = escalation;
+                    escalations++;
+                    (index, score) = await PickAsync(selected);
+                }
+            }
+            catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidOperationException
+                or TimeoutException or IOException or System.ComponentModel.Win32Exception ||
+                ex is OperationCanceledException && !cancellationToken.IsCancellationRequested)
+            {
+                decideMs += timer.ElapsedMilliseconds;
+                outcome = "failed";
+                steps.Add(new RunStepResult(steps.Count + 1, goal, outcome, null, null, null, null, null, selected.Model)
+                {
+                    Error = ex.Message,
+                    ErrorCategory = ex is TimeoutException or OperationCanceledException ? "Timeout" : "DecisionFailed",
+                    TimingsMs = Timings(timer.ElapsedMilliseconds, 0)
+                });
+                break;
+            }
+
+            var decision = timer.ElapsedMilliseconds;
+            decideMs += decision;
+            if (index == pending.Count && completed.Count > 0) break;
+            if (!remaining.Remove(index))
+            {
+                outcome = "abstained";
+                steps.Add(new RunStepResult(steps.Count + 1, goal, outcome, null, null, null, score, score, selected.Model)
+                {
+                    Escalated = selected != settings,
+                    TimingsMs = Timings(decision, 0)
+                });
+                break;
+            }
+
+            var operation = pending[index];
+            var step = new RunStepResult(steps.Count + 1, operation.Label, "executed", null, operation.Label,
+                operation.Action, score, score, selected.Model)
+            {
+                Escalated = selected != settings
+            };
+            cancellationToken.ThrowIfCancellationRequested();
+            timer.Restart();
+            try
+            {
+                var result = await act(operation, cancellationToken);
+                steps.Add(step with { Result = result, TimingsMs = Timings(decision, timer.ElapsedMilliseconds) });
+                completed.Add(options[index]);
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or StaleTargetException
+                or KeyNotFoundException or IOException or TimeoutException or JsonException or System.Runtime.InteropServices.COMException)
+            {
+                outcome = ex is StaleTargetException or KeyNotFoundException ? "stale" : "failed";
+                steps.Add(step with { Outcome = outcome, Error = ex.Message, TimingsMs = Timings(decision, timer.ElapsedMilliseconds) });
+                break;
+            }
+            finally
+            {
+                actMs += timer.ElapsedMilliseconds;
+            }
+
+            async Task<(int, double?)> PickAsync(Settings endpoint)
+            {
+                using var reply = await SendAsync(endpoint, state, [question], cancellationToken);
+                var usage = Usage(reply.RootElement);
+                input += usage.Input;
+                output += usage.Output;
+                return Parse(reply.RootElement, "q0", options, threshold);
+            }
+        }
+
+        var timings = Timings(decideMs, actMs);
+        timings["total"] = total.ElapsedMilliseconds;
+        return new RunResult(outcome, goal, steps, completed.Count)
+        {
+            Escalations = escalations,
+            InputTokens = input,
+            OutputTokens = output,
+            TimingsMs = timings
+        };
+
+        static Dictionary<string, long> Timings(long decide, long act) =>
+            new() { ["observe"] = 0, ["decide"] = decide, ["act"] = act };
+    }
+
+    private static List<AllowedAction> ParseAllowed(string json)
+    {
+        const string Error = "allowed must be a JSON array of 1-20 {label,action,args} objects.";
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(json);
+        }
+        catch (JsonException ex)
+        {
+            throw new ArgumentException(Error, ex);
+        }
+        using (document)
+        {
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Array || root.GetArrayLength() is < 1 or > MaxRunSteps)
+                throw new ArgumentException(Error);
+            var items = new List<AllowedAction>();
+            var labels = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in root.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object || item.EnumerateObject().Count() != 3 ||
+                    !item.TryGetProperty("label", out var label) || label.ValueKind != JsonValueKind.String ||
+                    !item.TryGetProperty("action", out var action) || action.ValueKind != JsonValueKind.String ||
+                    !item.TryGetProperty("args", out var args) || args.ValueKind != JsonValueKind.Object)
+                    throw new ArgumentException(Error);
+                var entry = new AllowedAction(label.GetString()!.Trim(), action.GetString()!, args.Clone());
+                if (entry.Label.Length is < 1 or > 200 || string.IsNullOrWhiteSpace(entry.Action) ||
+                    entry.Action.Length > 54 || !labels.Add(entry.Label))
+                    throw new ArgumentException("Use unique allowed labels of 1-200 characters and explicit action names.");
+                if (items.Any(other => other.Action == entry.Action && JsonElement.DeepEquals(other.Args, entry.Args)))
+                    throw new ArgumentException("The same allowed operation cannot be supplied twice.");
+                items.Add(entry);
+            }
+            return items;
+        }
     }
 
     /// <summary>

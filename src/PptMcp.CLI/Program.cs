@@ -95,7 +95,7 @@ internal sealed class Program
             config.AddCommand<DecisionChooseCommand>("choose")
                 .WithDescription("Choose the slide that fits a goal, or resolve a plan of steps (same as 'slide choose').");
             config.AddCommand<DecisionRunCommand>("run")
-                .WithDescription("Resolve and execute steps one at a time against the current deck (same as 'slide run').");
+                .WithDescription("Execute slide steps or let the model order approved shape edits (same as 'slide run').");
             config.AddCommand<DecisionVerifyCommand>("verify")
                 .WithDescription("Check an expectation against the deck's slide headings (same as 'slide verify').");
 

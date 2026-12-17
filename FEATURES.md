@@ -58,6 +58,8 @@ MCP tool / CLI command: `slide`
 - `set-display-master`
 - `copy`
 
+`run` accepts either sequential slide `steps` or an [`allowed` list of approved shape edits](src/PptMcp.CLI/README.md#ordering-approved-shape-edits) in model-chosen order.
+
 ---
 
 ## 🔷 Shape Operations (35 operations)

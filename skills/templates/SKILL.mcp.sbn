@@ -44,6 +44,16 @@ executed before the next. `outcome` is `completed`, `abstained`, `stuck`, `stale
 Check the deck with `slide(action:"verify",expectation:"The deck has an agenda slide")`:
 `outcome` is `verified`, `not-verified` or `uncertain`.
 
+To order only approved shape edits, use `slide(action:"run",session_id:...,goal:...,allowed:...)`
+instead of `steps`. Pass `allowed` as a JSON string of 1–20 distinct edits, e.g.
+`[{"label":"Update heading","action":"text.set","args":{"slideIndex":1,"shapeName":"Title 1","text":"Overview"}}]`.
+Each requires a positive `slideIndex`, exact `shapeName` and one nonblank string:
+`text.set` → `text`, `shape.set-alt-text` → `altText`, `shape.set-fill` → `colorHex`
+(`#RRGGBB` or `none`). No discovery. The decision model sees only the public goal,
+unique public labels, action names and completion history; keep private details in `args`.
+Use `allow_cloud:true` only with permission for those public fields. Each edit runs
+at most once in the same session; check `steps` because the model can finish early.
+
 ## Workflow Checklist
 
 | Step | Tool | Action | When |
