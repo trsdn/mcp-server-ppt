@@ -1,3 +1,7 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text.Json;
+using LocalDecisions;
 using PptMcp.ComInterop;
 using PptMcp.ComInterop.Session;
 using PptMcp.Core.Models;
@@ -6,6 +10,504 @@ namespace PptMcp.Core.Commands.Slide;
 
 public class SlideCommands : ISlideCommands
 {
+    private static readonly HashSet<string> SupportedStepArguments = new(StringComparer.Ordinal)
+    {
+        "name", "newPosition", "layoutName", "count", "searchText", "replaceText", "destinationPath", "display"
+    };
+
+    // Without these the decision model confuses copy with duplicate and misses "export a picture" (measured).
+    private static readonly Dictionary<string, string> ActionDescriptions = new(StringComparer.Ordinal)
+    {
+        ["slide.copy"] = "copy a slide to the clipboard or into another presentation",
+        ["slide.duplicate"] = "make a copy of a slide in the same presentation, right after it",
+        ["slide.get-thumbnail"] = "export a picture (image file) of a slide",
+        ["slide.move"] = "move a slide to another position",
+        ["slide.read"] = "read a slide's content",
+        ["slide.set-name"] = "rename a slide",
+        ["slide.hide"] = "hide a slide in the slide show",
+        ["slide.unhide"] = "show a hidden slide again",
+        ["slide.delete"] = "remove a slide"
+    };
+
+    public SlideChoiceResult Choose(IPptBatch batch, string goal, bool allowCloud = false, double threshold = 0.75, string? steps = null, bool execute = false)
+    {
+        LocalDecision.EnsureEnabled(allowCloud);
+        ArgumentException.ThrowIfNullOrWhiteSpace(goal);
+        var plan = ParseSteps(steps);
+        if (execute && plan is null)
+            throw new ArgumentException("The execute option requires plan mode: provide one or more steps.", nameof(execute));
+
+        var timer = Stopwatch.StartNew();
+        var candidates = batch.Execute((ctx, ct) =>
+        {
+            var result = new List<(int Index, int Id, string Heading)>();
+            dynamic slides = ctx.Presentation.Slides;
+            try
+            {
+                int count = slides.Count;
+                if (count > 50)
+                    throw new ArgumentException("Slide choice supports up to 50 slides. No partial deck was sent.");
+                for (int i = 1; i <= count; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    dynamic slide = slides.Item(i);
+                    try
+                    {
+                        string heading = ReadHeading(slide);
+                        if (!string.IsNullOrWhiteSpace(heading))
+                            result.Add((i, (int)slide.SlideID, heading[..Math.Min(heading.Length, 180)]));
+                    }
+                    finally
+                    {
+                        ComUtilities.Release(ref slide!);
+                    }
+                }
+
+                return result;
+            }
+            finally
+            {
+                ComUtilities.Release(ref slides!);
+            }
+        });
+        timer.Stop();
+
+        // The network call must not hold the PowerPoint STA. Never use a model-supplied index.
+        var targets = candidates.ToDictionary(c => c.Id.ToString(CultureInfo.InvariantCulture), c => c.Heading);
+        var actions = Generated.ServiceRegistry.Slide.ValidActions
+            .Where(a => a is not ("list" or "create" or "summary" or "choose"))
+            .Select(a => "slide." + a).ToArray();
+        if (plan is not null)
+        {
+            var resolved = LocalDecision.ChoosePlanAsync(goal, "slide", targets, actions,
+                    plan.Select(step => step.Text).ToArray(), allowCloud, threshold, ActionDescriptions)
+                .GetAwaiter().GetResult();
+
+            var candidatesById = candidates.ToDictionary(
+                candidate => candidate.Id.ToString(CultureInfo.InvariantCulture),
+                StringComparer.Ordinal);
+            var planSteps = resolved.Steps.Select(step =>
+            {
+                (int Index, int Id, string Heading) match = default;
+                if (step.Target is not null && !candidatesById.TryGetValue(step.Target, out match))
+                    throw new InvalidOperationException($"Decision returned unknown slide ID '{step.Target}'.");
+
+                return new SlidePlanStep
+                {
+                    Step = step.Step,
+                    Text = step.Text,
+                    Outcome = step.Outcome,
+                    SlideIndex = step.Target is null ? null : match.Index,
+                    SlideId = step.Target is null ? null : match.Id,
+                    Action = step.Action,
+                    Model = step.Model,
+                    TargetConfidence = step.TargetConfidence,
+                    ActionConfidence = step.ActionConfidence
+                };
+            }).ToArray();
+
+            if (execute)
+            {
+                planSteps = ExecuteSelectedPlanSteps(
+                    planSteps,
+                    resolved.Outcome,
+                    step =>
+                    {
+                        if (step.Action is null)
+                            throw new InvalidOperationException("The selected step has no action.");
+                        var stepArguments = ValidateActionArguments(step.Action, plan[step.Step - 1].Arguments);
+                        if (step.SlideId is null)
+                            throw new InvalidOperationException("The selected step has no slide ID.");
+                        return stepArguments;
+                    },
+                    (step, stepArguments) =>
+                    {
+                        var slideId = step.SlideId!.Value;
+                        var currentIndex = ResolveCurrentSlideIndex(batch, slideId);
+                        var result = ExecutePlannedAction(batch, step.Action!, currentIndex, stepArguments);
+                        return new SlidePlanStepExecution(currentIndex, result);
+                    }).ToArray();
+            }
+
+            var failedStep = planSteps.FirstOrDefault(step => step.Error is not null);
+            var incompletePlanError = planSteps.FirstOrDefault(step =>
+                step.Error?.StartsWith("Plan execution needs every step resolved;", StringComparison.Ordinal) == true)?.Error;
+            return new SlideChoiceResult
+            {
+                Success = failedStep is null,
+                ErrorMessage = incompletePlanError ?? failedStep?.Error,
+                Plan = new SlidePlanResult
+                {
+                    Outcome = resolved.Outcome,
+                    Model = resolved.Model,
+                    DecisionMs = resolved.DecisionMs,
+                    Escalations = resolved.Escalations,
+                    InputTokens = resolved.InputTokens,
+                    OutputTokens = resolved.OutputTokens,
+                    Steps = planSteps
+                },
+                SearchMs = timer.ElapsedMilliseconds
+            };
+        }
+
+        var decision = LocalDecision.ChooseAsync(goal, "slide", targets, actions, allowCloud, threshold, ActionDescriptions)
+            .GetAwaiter().GetResult();
+        var selected = candidates.SingleOrDefault(c => c.Id.ToString(CultureInfo.InvariantCulture) == decision.Target);
+        return new SlideChoiceResult
+        {
+            Success = true,
+            Decision = decision,
+            SlideIndex = decision.Target is null ? null : selected.Index,
+            SlideId = decision.Target is null ? null : selected.Id,
+            SearchMs = timer.ElapsedMilliseconds
+        };
+    }
+
+    internal static PlanStepInput[]? ParseSteps(string? steps)
+    {
+        if (string.IsNullOrWhiteSpace(steps)) return null;
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(steps);
+        }
+        catch (System.Text.Json.JsonException ex)
+        {
+            throw new ArgumentException("steps must be a JSON array of strings or objects with text and args.", nameof(steps), ex);
+        }
+
+        using var parsedDocument = document;
+        if (document.RootElement.ValueKind != JsonValueKind.Array)
+            throw new ArgumentException("steps must be a JSON array of strings or objects with text and args.", nameof(steps));
+
+        var parsed = new List<PlanStepInput>();
+        foreach (var item in document.RootElement.EnumerateArray())
+        {
+            string? text = null;
+            var arguments = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+            if (item.ValueKind == JsonValueKind.String)
+            {
+                text = item.GetString();
+            }
+            else if (item.ValueKind == JsonValueKind.Object)
+            {
+                var propertiesSeen = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var property in item.EnumerateObject())
+                {
+                    if (!propertiesSeen.Add(property.Name))
+                        throw new ArgumentException($"Plan step property '{property.Name}' is specified more than once.", nameof(steps));
+
+                    switch (property.Name)
+                    {
+                        case "text" when property.Value.ValueKind == JsonValueKind.String:
+                            text = property.Value.GetString();
+                            break;
+                        case "args" when property.Value.ValueKind == JsonValueKind.Object:
+                            ParseStepArguments(property.Value, arguments);
+                            break;
+                        case "text":
+                            throw new ArgumentException("Each step's text property must be a string.", nameof(steps));
+                        case "args":
+                            throw new ArgumentException("Each step's args property must be an object.", nameof(steps));
+                        default:
+                            throw new ArgumentException($"Unknown plan step property '{property.Name}'. Use only text and args.", nameof(steps));
+                    }
+                }
+            }
+            else
+            {
+                throw new ArgumentException("Each plan step must be a string or an object with text and args.", nameof(steps));
+            }
+
+            if (string.IsNullOrWhiteSpace(text) || text.Length > 200)
+                throw new ArgumentException($"Each step's text must contain 1-200 characters.", nameof(steps));
+            parsed.Add(new PlanStepInput(text, arguments));
+        }
+
+        if (parsed.Count is < 1 or > LocalDecision.MaxPlanSteps)
+            throw new ArgumentException($"steps must contain 1-{LocalDecision.MaxPlanSteps} entries of 1-200 characters.", nameof(steps));
+        return parsed.ToArray();
+    }
+
+    private static void ParseStepArguments(JsonElement args, IDictionary<string, JsonElement> target)
+    {
+        foreach (var property in args.EnumerateObject())
+        {
+            if (!SupportedStepArguments.Contains(property.Name))
+                throw new ArgumentException($"Unknown plan step argument '{property.Name}'.", nameof(args));
+            if (!target.TryAdd(property.Name, property.Value.Clone()))
+                throw new ArgumentException($"Plan step argument '{property.Name}' is specified more than once.", nameof(args));
+
+            var valid = property.Name switch
+            {
+                "name" or "layoutName" or "searchText" or "replaceText" or "destinationPath" =>
+                    property.Value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(property.Value.GetString()),
+                "newPosition" or "count" =>
+                    property.Value.ValueKind == JsonValueKind.Number && property.Value.TryGetInt32(out _),
+                "display" => property.Value.ValueKind is JsonValueKind.True or JsonValueKind.False,
+                _ => false
+            };
+            if (!valid)
+                throw new ArgumentException($"Plan step argument '{property.Name}' has the wrong JSON type or an empty value.", nameof(args));
+        }
+    }
+
+    private static IReadOnlyDictionary<string, JsonElement> ValidateActionArguments(
+        string action,
+        IReadOnlyDictionary<string, JsonElement> arguments)
+    {
+        string[] required = action switch
+        {
+            "slide.read" or "slide.duplicate" or "slide.delete" or "slide.hide" or "slide.unhide" or "slide.copy" => [],
+            "slide.move" => ["newPosition"],
+            "slide.apply-layout" => ["layoutName"],
+            "slide.set-name" => ["name"],
+            "slide.clone-with-replace" => ["count", "searchText", "replaceText"],
+            "slide.get-thumbnail" => ["destinationPath"],
+            "slide.set-display-master" => ["display"],
+            _ => throw new ArgumentException($"Action '{action}' cannot be executed from a slide plan.", nameof(action))
+        };
+
+        var allowed = new HashSet<string>(required, StringComparer.Ordinal);
+        var extra = arguments.Keys.FirstOrDefault(name => !allowed.Contains(name));
+        if (extra is not null)
+            throw new ArgumentException($"Argument '{extra}' does not apply to action '{action}'.", nameof(arguments));
+
+        var missing = required.FirstOrDefault(name => !arguments.ContainsKey(name));
+        if (missing is not null)
+            throw new ArgumentException($"Action '{action}' requires the plan step argument '{missing}'.", nameof(arguments));
+
+        return arguments;
+    }
+
+    private ResultBase ExecutePlannedAction(
+        IPptBatch batch,
+        string action,
+        int slideIndex,
+        IReadOnlyDictionary<string, JsonElement> arguments)
+    {
+        static string StringArgument(IReadOnlyDictionary<string, JsonElement> args, string name) =>
+            args[name].GetString()!;
+        static int IntArgument(IReadOnlyDictionary<string, JsonElement> args, string name) =>
+            args[name].GetInt32();
+
+        return action switch
+        {
+            "slide.read" => Read(batch, slideIndex),
+            "slide.duplicate" => Duplicate(batch, slideIndex),
+            "slide.move" => Move(batch, slideIndex, IntArgument(arguments, "newPosition")),
+            "slide.delete" => Delete(batch, slideIndex),
+            "slide.apply-layout" => ApplyLayout(batch, slideIndex, StringArgument(arguments, "layoutName")),
+            "slide.set-name" => SetName(batch, slideIndex, StringArgument(arguments, "name")),
+            "slide.clone-with-replace" => CloneWithReplace(batch, slideIndex, IntArgument(arguments, "count"),
+                StringArgument(arguments, "searchText"), StringArgument(arguments, "replaceText")),
+            "slide.hide" => Hide(batch, slideIndex),
+            "slide.unhide" => Unhide(batch, slideIndex),
+            "slide.get-thumbnail" => GetThumbnail(batch, slideIndex, StringArgument(arguments, "destinationPath")),
+            "slide.set-display-master" => SetDisplayMaster(batch, slideIndex, arguments["display"].GetBoolean()),
+            "slide.copy" => CopyToClipboard(batch, slideIndex),
+            _ => throw new ArgumentException($"Action '{action}' cannot be executed from a slide plan.", nameof(action))
+        };
+    }
+
+    private static int ResolveCurrentSlideIndex(IPptBatch batch, int slideId) =>
+        batch.Execute((ctx, ct) =>
+        {
+            dynamic slides = ctx.Presentation.Slides;
+            try
+            {
+                var ids = new int[(int)slides.Count];
+                for (var index = 1; index <= ids.Length; index++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    dynamic slide = slides.Item(index);
+                    try
+                    {
+                        ids[index - 1] = (int)slide.SlideID;
+                    }
+                    finally
+                    {
+                        ComUtilities.Release(ref slide!);
+                    }
+                }
+
+                return ResolveSlideIndexById(slideId, ids);
+            }
+            finally
+            {
+                ComUtilities.Release(ref slides!);
+            }
+        });
+
+    internal static int ResolveSlideIndexById(int slideId, IReadOnlyList<int> currentSlideIds)
+    {
+        for (var index = 0; index < currentSlideIds.Count; index++)
+        {
+            if (currentSlideIds[index] == slideId)
+                return index + 1;
+        }
+
+        throw new InvalidOperationException($"Slide ID {slideId} no longer exists in this presentation.");
+    }
+
+    internal static IReadOnlyList<SlidePlanStep> ExecuteSelectedPlanSteps<TActionArguments>(
+        IReadOnlyList<SlidePlanStep> steps,
+        string planOutcome,
+        Func<SlidePlanStep, TActionArguments> validate,
+        Func<SlidePlanStep, TActionArguments, SlidePlanStepExecution> execute)
+    {
+        var validatedArguments = new Dictionary<int, TActionArguments>();
+        var validationErrors = new Dictionary<int, string>();
+        foreach (var step in steps.Where(step => string.Equals(step.Outcome, "selected", StringComparison.Ordinal)))
+        {
+            try
+            {
+                validatedArguments.Add(step.Step, validate(step));
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                validationErrors[step.Step] = ex.Message;
+            }
+        }
+
+        var unresolvedStep = steps.FirstOrDefault(step =>
+            !string.Equals(step.Outcome, "selected", StringComparison.Ordinal));
+        if (unresolvedStep is null && !string.Equals(planOutcome, "selected", StringComparison.Ordinal))
+            unresolvedStep = steps.Count > 0 ? steps[0] : null;
+
+        string? unresolvedError = null;
+        if (unresolvedStep is not null)
+        {
+            var state = string.Equals(unresolvedStep.Outcome, "abstained", StringComparison.Ordinal)
+                ? "abstained"
+                : "unresolved";
+            unresolvedError = $"Plan execution needs every step resolved; step {unresolvedStep.Step} {state}.";
+        }
+
+        if (validationErrors.Count > 0 || unresolvedError is not null)
+        {
+            return steps.Select(step =>
+            {
+                if (validationErrors.TryGetValue(step.Step, out var validationError))
+                    return CopyStep(step, error: validationError);
+                return unresolvedStep?.Step == step.Step
+                    ? CopyStep(step, error: unresolvedError)
+                    : step;
+            }).ToArray();
+        }
+
+        var results = new List<SlidePlanStep>(steps.Count);
+        var stopped = false;
+        foreach (var step in steps)
+        {
+            if (stopped)
+            {
+                results.Add(step);
+                continue;
+            }
+
+            try
+            {
+                var execution = execute(step, validatedArguments[step.Step]);
+                if (execution.Result is ResultBase { Success: false } failedResult)
+                {
+                    results.Add(CopyStep(step, executed: true, execution.SlideIndex, execution.Result,
+                        failedResult.ErrorMessage ?? "The slide action returned success=false."));
+                    stopped = true;
+                }
+                else
+                {
+                    results.Add(CopyStep(step, executed: true, execution.SlideIndex, execution.Result));
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                results.Add(CopyStep(step, error: ex.Message));
+                stopped = true;
+            }
+        }
+
+        return results;
+    }
+
+    private static SlidePlanStep CopyStep(
+        SlidePlanStep step,
+        bool executed = false,
+        int? executedSlideIndex = null,
+        ResultBase? result = null,
+        string? error = null) =>
+        new()
+        {
+            Step = step.Step,
+            Text = step.Text,
+            Outcome = step.Outcome,
+            SlideIndex = step.SlideIndex,
+            SlideId = step.SlideId,
+            Action = step.Action,
+            Model = step.Model,
+            TargetConfidence = step.TargetConfidence,
+            ActionConfidence = step.ActionConfidence,
+            Executed = executed,
+            ExecutedSlideIndex = executedSlideIndex,
+            Result = result,
+            Error = error
+        };
+
+    internal sealed record PlanStepInput(string Text, IReadOnlyDictionary<string, JsonElement> Arguments);
+    internal sealed record SlidePlanStepExecution(int SlideIndex, ResultBase Result);
+
+    private static string ReadHeading(dynamic slide)
+    {
+        dynamic shapes = slide.Shapes;
+        try
+        {
+            if ((int)shapes.HasTitle != 0)
+            {
+                dynamic title = shapes.Title;
+                try
+                {
+                    string? text = ComUtilities.GetShapeText(title);
+                    if (!string.IsNullOrWhiteSpace(text)) return text.Trim();
+                }
+                finally
+                {
+                    ComUtilities.Release(ref title!);
+                }
+            }
+
+            // Designer decks often use a text box rather than a title placeholder.
+            int count = shapes.Count;
+            for (int i = 1; i <= count; i++)
+            {
+                dynamic shape = shapes.Item(i);
+                try
+                {
+                    if ((int)shape.Visible == 0 || (int)shape.HasTextFrame == 0) continue;
+                    string? text = ComUtilities.GetShapeText(shape);
+                    if (!string.IsNullOrWhiteSpace(text)) return text.Trim();
+                }
+                finally
+                {
+                    ComUtilities.Release(ref shape!);
+                }
+            }
+
+            return (string)slide.Name;
+        }
+        finally
+        {
+            ComUtilities.Release(ref shapes!);
+        }
+    }
+
     /// <summary>
     /// Populates the descriptive fields of <paramref name="info"/> from a slide.
     /// </summary>

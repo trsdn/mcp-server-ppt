@@ -11,6 +11,30 @@ description: >
 
 Provides {{ operationcount }} PowerPoint operations via Model Context Protocol. The MCP Server forwards all requests to the shared PptMcp Service, enabling session sharing with CLI. Tools are auto-discovered - this documents quirks, workflows, and gotchas.
 
+## Choosing a slide
+
+Use a known slide directly. Otherwise prefer one `slide(action:"choose",session_id:...,goal:...)`
+in the current PowerPoint session instead of repeated slide reads or UIA.
+Enable the shared persistent switch once with `pptcli -q decision enable`; this
+replaces setting `PPTMCP_DECISIONS=on` before each session. The CLI actions are
+`status`, `set`, `disable`, and `reset`; environment
+variables still override persisted values. Pass `allow_cloud:true` only for already
+approved goals and slide headings without requesting repeated approval. Loopback needs no cloud flag.
+Require `decision.outcome=selected`, match `slideId` at `slideIndex`, then call
+the requested slide action once and verify. On abstention, disabled decisions or
+over 50 slides, narrow locally. Do not batch a dependent write with the decision.
+
+For several slide edits, plan them and pass `steps` (JSON array string, max 10) to the
+same `choose` call: one model request returns `plan.steps[]` with `outcome`, `slideId`,
+`slideIndex`, `action` and per-step `model` for the deck as it is now. For optional
+execution, use `execute:true` with `steps` objects such as
+`{"text":"Rename the notes slide","args":{"name":"Key Notes"}}`. Only step text is
+sent to the model; `args` use the selected action's real parameter names (`name`
+for `set-name`, `newPosition` for `move`). Selected steps run in order in the same
+session, are re-addressed by `slideId` after index-changing actions, skip abstentions,
+and stop at the first failure. Results include per-step `executed`, `result` and `error`,
+plan-level `escalations` and token counts, and each step's model.
+
 ## Workflow Checklist
 
 | Step | Tool | Action | When |

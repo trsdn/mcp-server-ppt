@@ -58,6 +58,55 @@ public class SlideListResult : ResultBase
     public List<SlideInfo> Slides { get; set; } = [];
 }
 
+public sealed class SlideChoiceResult : ResultBase
+{
+    /// <summary>Single-goal selection; null when a plan was resolved.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public LocalDecisions.DecisionResult? Decision { get; init; }
+
+    public int? SlideIndex { get; init; }
+    public int? SlideId { get; init; }
+
+    /// <summary>Per-step selections when steps were supplied; null otherwise.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SlidePlanResult? Plan { get; init; }
+
+    public long SearchMs { get; init; }
+}
+
+/// <summary>All plan steps resolved against the deck as it was before any step ran.</summary>
+public sealed class SlidePlanResult
+{
+    public required string Outcome { get; init; }
+    public required IReadOnlyList<SlidePlanStep> Steps { get; init; }
+    public required string Model { get; init; }
+    public long DecisionMs { get; init; }
+    public int Escalations { get; init; }
+    public int InputTokens { get; init; }
+    public int OutputTokens { get; init; }
+}
+
+public sealed class SlidePlanStep
+{
+    public int Step { get; init; }
+    public required string Text { get; init; }
+    public required string Outcome { get; init; }
+    public int? SlideIndex { get; init; }
+    public int? SlideId { get; init; }
+    public string? Action { get; init; }
+    public string? Model { get; init; }
+    public double? TargetConfidence { get; init; }
+    public double? ActionConfidence { get; init; }
+    public bool Executed { get; init; }
+    public int? ExecutedSlideIndex { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ResultBase? Result { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Error { get; init; }
+}
+
 public class SlideInfo
 {
     public int SlideIndex { get; set; }

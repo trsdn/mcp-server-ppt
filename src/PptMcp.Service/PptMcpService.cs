@@ -578,8 +578,7 @@ public sealed class PptMcpService : IDisposable
             });
         }
         catch (InvalidOperationException ex) when (
-            ex.Message.Contains("no longer running", StringComparison.OrdinalIgnoreCase) ||
-            ex.Message.Contains("process", StringComparison.OrdinalIgnoreCase))
+            ex.Message.Contains("no longer running", StringComparison.OrdinalIgnoreCase))
         {
             // PowerPoint process detected as dead before COM call (PptBatch pre-check)
             _sessionManager.CloseSession(sessionId, save: false, force: true);

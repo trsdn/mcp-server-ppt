@@ -8,7 +8,7 @@
 
 > **Published as its own .NET tool** - Install `PptMcp.CLI` to get the `pptcli` command. Install `PptMcp.McpServer` separately when you also need the MCP server (`mcp-ppt`).
 
-The CLI provides 33 command categories with 224 operations matching the MCP Server. Uses **64% fewer tokens** than MCP Server because it wraps all operations in a single tool with skill-based guidance instead of loading 33 tool schemas into context.
+The CLI provides 33 command categories with 229 operations matching the MCP Server. Uses **64% fewer tokens** than MCP Server because it wraps all operations in a single tool with skill-based guidance instead of loading 33 tool schemas into context.
 
 | Interface | Best For | Why |
 |-----------|----------|-----|
@@ -85,6 +85,68 @@ pptcli -q session close --session 1 --save
 
 Banner auto-suppresses when stdout is piped or redirected.
 
+## Choose a slide and action
+
+Enable the persistent switch once with `pptcli -q decision enable` instead of
+setting `$env:PPTMCP_DECISIONS = 'on'` before each session. Use
+`pptcli -q decision status` to inspect the effective settings,
+`pptcli -q decision set --endpoint <URL> --format <systemone|decisions> --model <MODEL> --auth <gh|none|env:VARIABLE> --escalate <auto|none|MODEL>` to configure them,
+and `pptcli -q decision disable` or `pptcli -q decision reset` to turn the feature
+off or remove saved settings. The default file is
+`%APPDATA%\\pptmcp\\decision.json`; environment variables still override it.
+
+For approved content only:
+
+```powershell
+pptcli -q slide choose --session <id> --goal "Duplicate the life expectancy slide" --allow-cloud true
+```
+
+The current deck is read through PowerPoint, not UI Automation. One request
+selects both an action and a slide. It sends the goal, short title or first visible
+text (up to 180 characters per slide, falling back to the slide name) and supported
+action names. Decks over 50 slides are rejected. The returned `decision` is
+advisory; on `abstained`, do not act. Recheck `slideId` at `slideIndex` before editing.
+`--threshold` defaults to 0.75. `searchMs` and `decision.decisionMs` separate timings.
+
+For several edits, add `--steps '[{"text":"Remove the obsolete slide"},{"text":"Rename the notes slide","args":{"name":"Key Notes"}}]'`
+(1-10 strings or objects). Only each step's `text` is sent to the model. `args`
+use the selected action's actual parameter names (`name` for `set-name`,
+`newPosition` for `move`). Set `--execute true` to run selected steps in order in
+the current session; without it, the result is plan-only. The response includes
+per-step `model`, `executed`, `result` and `error`. Before each action, the current
+slide index is resolved from its `slideId`; abstained steps are skipped and the
+first failure stops execution. Steps that need missing arguments return a step
+error rather than guessing. The plan includes `escalations`, `inputTokens` and
+`outputTokens`; each step includes the model that produced its decision. Single
+decisions include `decision.escalated` and their token counts.
+
+Default: Microsoft Decision 1.1 on GitHub Copilot, using GitHub CLI authentication.
+Override `PPTMCP_DECISION_ENDPOINT`, `PPTMCP_DECISION_FORMAT` (`systemone` or
+`decisions`), `PPTMCP_DECISION_MODEL` and `PPTMCP_DECISION_AUTH` (`gh`, `none`
+or `env:VARIABLE`), and `PPTMCP_DECISION_ESCALATE`. Only loopback HTTP may omit TLS.
+Non-loopback requests require cloud consent each time. Set `PPTMCP_DECISIONS=off`
+to override and disable a persisted switch.
+
+## Batch execution
+
+`pptcli batch` accepts a JSON array from a file or NDJSON from stdin and returns one
+NDJSON result per command:
+
+```powershell
+@'
+{"command":"diag.ping"}
+{"command":"diag.echo","args":{"message":"hello"}}
+'@ | pptcli -q batch
+```
+
+Batch requests execute sequentially over one reused daemon pipe/RPC connection. Ordinary
+single-command invocations keep their existing one-command connection behavior. Service
+errors continue by default (`--stop-on-error` stops on the first error); a pipe/RPC
+transport failure always stops the batch. If a reply is lost after a command starts, the
+result is reported as unknown, the command is not replayed, and the transport is closed.
+Cancellation closes the batch connection and propagates to the caller; a request already
+sent when cancellation occurs has an unknown outcome.
+
 ## 🆘 Built-in Help
 
 - `pptcli --help` – lists every command category plus the new descriptions from `Program.cs`
@@ -121,7 +183,7 @@ Descriptions are kept in sync with the CLI source so the help output always refl
 
 ## 📋 Command Categories
 
-PptMcp.CLI provides **224 operations** across 33 command categories:
+PptMcp.CLI provides **229 operations** across 33 command categories:
 
 📚 **[Complete Feature Reference →](../../FEATURES.md)** - Full documentation with all operations
 

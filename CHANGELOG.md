@@ -8,6 +8,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `slide choose` / `slide(action: "choose")` selects an existing slide and an
+  operation together using a configurable decision endpoint. Off by default.
+  `pptcli decision status|enable|disable|reset|set` manages a persistent local
+  switch and endpoint configuration, replacing per-session environment setup.
+  Plan results surface escalation/token/model usage, and `execute:true` can run
+  selected plan steps by stable slide ID, stopping on the first failure.
+
+- **Persistent CLI batch RPC connection**: `pptcli batch` now reuses a single named-pipe
+  connection and StreamJsonRpc proxy for its sequential commands. A transport failure
+  stops the batch without replaying the ambiguous command; single-command invocations
+  retain their existing connection behavior.
 - **`npx -y mcp-server-ppt`: install the MCP server without .NET** (#110): a new npm package, `packages/mcp-server-ppt`, that downloads a self-contained Windows build from the matching GitHub release on first use and caches it under `%LOCALAPPDATA%`. Most MCP clients document `npx` as the default command form, so requiring a .NET tool install was an adoption barrier for anyone who is not a .NET developer.
   - The name the issue proposed, `ppt-mcp`, is **taken on npm by an unrelated PowerPoint MCP server**. Published as `mcp-server-ppt` instead, matching the repository name, rather than shipping something a user could confuse with someone else's project.
   - The release workflow now also builds `PptMcp-MCP-Server-<version>-win-x64.zip`, a self-contained publish. The existing `-windows.zip` is framework-dependent and still needs the .NET runtime installed, which would have defeated the point.
