@@ -161,7 +161,8 @@ public sealed class LocalDecisionPlanTests
                 {
                     context = await listener.GetContextAsync();
                 }
-                catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException)
+                // Stop can race the IsListening check; GetContextAsync then throws InvalidOperationException.
+                catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException || !listener.IsListening)
                 {
                     return;
                 }
