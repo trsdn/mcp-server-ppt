@@ -90,7 +90,7 @@ internal sealed class DecisionRunCommand : SlideDecisionCommand<DecisionRunComma
             throw new ArgumentException("Use --allowed instead of --step or --steps-json.");
 
         return ServiceRegistry.Slide.RouteCliArgs(ServiceRegistry.Slide.RunAction, goal: settings.Goal,
-            steps: settings.Allowed is null ? BuildSteps(settings.Step, settings.StepsJson, () => Console.In) : null,
+            steps: settings.Allowed is null ? BuildSteps(settings.Step, settings.StepsJson, () => FastInvocation.Input) : null,
             allowed: settings.Allowed,
             allowCloud: settings.AllowCloud, threshold: settings.Threshold,
             model: settings.Model, account: settings.Account, escalate: settings.Escalate);
@@ -146,11 +146,12 @@ internal sealed class DecisionRunCommand : SlideDecisionCommand<DecisionRunComma
         var result = new List<string>(args.Length);
         for (var i = 0; i < args.Length; i++)
         {
-            if (string.Equals(args[i], "--steps-json", StringComparison.OrdinalIgnoreCase)
+            if ((string.Equals(args[i], "--steps-json", StringComparison.OrdinalIgnoreCase)
+                || args[0] == "batch" && args[i] is "--input" or "-i")
                 && i + 1 < args.Length
                 && args[i + 1] == "-")
             {
-                result.Add("--steps-json=-");
+                result.Add(args[0] == "batch" ? "--input=-" : "--steps-json=-");
                 i++;
                 continue;
             }

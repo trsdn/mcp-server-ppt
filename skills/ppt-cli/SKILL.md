@@ -15,6 +15,8 @@ description: >
 - Uses COM interop — does NOT work on macOS or Linux
 - Install: `dotnet tool install --global PptMcp.CLI`
 
+When installed, prefer `pptcli-fast -q` for warm session open/create/list/save/close, batch (stdin or `--input`), choose, run and verify. Use `pptcli` for live progress, large batches and discovery. Never retry a write after a lost reply.
+
 ## Choosing a slide
 
 Use a known slide directly. For a semantic request, prefer one

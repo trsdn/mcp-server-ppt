@@ -21,6 +21,29 @@ Also perfect for RPA workflows, CI/CD pipelines, batch processing, and automated
 
 ---
 
+## Optional local NativeAOT launcher
+
+With the matching managed `pptcli.exe` on PATH, .NET 10 SDK and Windows C++ build tools,
+run `.\scripts\Install-FastCli.ps1` from the checkout. It installs `pptcli-fast.exe` beside the CLI.
+Use `pptcli-fast -q session list`, `session open|create|save|close`, `choose`, `run` (including
+`--allowed`), `verify` or `batch` (stdin, `--input`, `--stop-on-error`). The warm daemon runs the
+existing command handlers. Decision settings and cloud consent still apply.
+
+Set `PptMcp_CLI_TRACE=1` to see the route on stderr. Cold/incompatible daemons, changed decision
+settings, process-local `env:` authentication, help and unsupported commands use the managed CLI before stdin is read. The fast path
+buffers output until completion; use the managed CLI for streaming or large batches (63 MiB encoded
+request, 256 MiB reply). A lost reply is not retried: inspect state before resubmitting any write.
+
+Windows x64 Release, managed .NET 9 vs .NET 10 NativeAOT, private headless service with no
+presentations, PowerPoint or model. Process launch to exit, median / nearest-rank p95 in ms, 24
+alternating pairs per row after one excluded warm-up pair. Exit, stderr and JSON matched apart
+from route trace.
+
+| Workload | Managed | Native |
+| --- | ---: | ---: |
+| `-q session list` | 464.39 / 481.27 | 66.83 / 76.54 |
+| `-q batch --stop-on-error`, five `session.list` lines on stdin | 527.64 / 551.67 | 66.89 / 70.39 |
+
 ## 🚀 Quick Start
 
 ### Installation (.NET Global Tool - Recommended)

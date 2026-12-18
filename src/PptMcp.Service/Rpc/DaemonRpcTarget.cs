@@ -13,6 +13,13 @@ internal sealed class DaemonRpcTarget : IPptDaemonRpc
         _service = service;
     }
 
+    [StreamJsonRpc.JsonRpcMethod("fastCli.v1")]
+    public Task<string[]> FastCliAsync(string[] args, string input, CancellationToken token = default)
+    {
+        _service.RecordActivity();
+        return _service.FastCli?.Invoke(args, input, _service.ProcessAsync, token) ?? Task.FromResult(Array.Empty<string>());
+    }
+
     /// <inheritdoc />
     public async Task<ServiceResponse> ProcessCommandAsync(ServiceRequest request)
     {
